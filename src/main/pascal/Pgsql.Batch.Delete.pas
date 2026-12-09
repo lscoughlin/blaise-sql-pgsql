@@ -17,7 +17,9 @@
   duplicates across the would-be chunk all decline, and the caller runs
   the original bound DELETEs in order (extra predicates are never
   dropped to make a shape eligible). Per-entry results follow the
-  UPDATE rule: zero-init, then chunkStart + (ord - 1) set to one. }
+  UPDATE rule: zero-init, then local slot (ord - 1) set to one; the
+  Execute orchestrator assembles chunkStart + (ord - 1) by appending
+  chunks in order. }
 
 unit Pgsql.Batch.Delete;
 
@@ -53,11 +55,13 @@ function PgsqlPlanBatchDelete(const AShape: TPgsqlBatchShape;
   out APlan: TPgsqlDeletePlan): Boolean;
 
 { Run a planned rewrite: one Parse+Bind per call, per-entry results in
-  AddBatch order (zero for absent, one for deleted). AChunkStart is the
-  zero-based index of the chunk's first entry (single-chunk callers pass
-  0). Raises on post-send failure; never falls back or replays. }
+  AddBatch order within the chunk (zero for absent, one for deleted).
+  Returned ordinals map to local chunk slots (ord - 1); the Execute
+  orchestrator appends chunk results in order, so the assembled array
+  carries chunkStart + (ord - 1), without ever trusting server return
+  order. Raises on post-send failure; never falls back or replays. }
 function PgsqlRunBatchDelete(ASession: TPgsqlSession;
-  const APlan: TPgsqlDeletePlan; ACount, AChunkStart: Int;
+  const APlan: TPgsqlDeletePlan; ACount: Int;
   ADeadlineMs: Int64): TSqlCommandResults;
 
 implementation
@@ -195,7 +199,7 @@ begin
 end;
 
 function PgsqlRunBatchDelete(ASession: TPgsqlSession;
-  const APlan: TPgsqlDeletePlan; ACount, AChunkStart: Int;
+  const APlan: TPgsqlDeletePlan; ACount: Int;
   ADeadlineMs: Int64): TSqlCommandResults;
 var
   Oids: array of Int;
@@ -239,7 +243,7 @@ begin
           'PostgreSQL batch DELETE returned ordinal ' +
           IntToStr(Ord) + ' for ' + IntToStr(ACount) +
           ' entries');
-      Idx := AChunkStart + (Ord - 1);
+      Idx := Ord - 1;
       R.HasRowsAffected := True;
       R.RowsAffected := 1;
       Result.Items[Idx] := R;

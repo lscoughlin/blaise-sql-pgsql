@@ -19,11 +19,13 @@
   which preserves the later value.
 
   Per-entry results: every slot starts at known zero, then each
-  returned ord sets chunkStart + (ord - 1) to one. PostgreSQL returns
-  ord from 1 through the chunk length; server return order is never
-  used. Nullable assignments are supported (only the key must be
-  non-null); nullable or unproved keys, collation-sensitive equivalence
-  and unsupported key shapes decline before any wire submission. }
+  returned ord sets local slot (ord - 1) to one. PostgreSQL returns ord
+  from 1 through the chunk length; server return order is never used.
+  The Execute orchestrator appends chunk results in order, so the
+  assembled array carries chunkStart + (ord - 1). Nullable assignments
+  are supported (only the key must be non-null); nullable or unproved
+  keys, collation-sensitive equivalence and unsupported key shapes
+  decline before any wire submission. }
 
 unit Pgsql.Batch.Update;
 
@@ -59,12 +61,14 @@ function PgsqlPlanBatchUpdate(const AShape: TPgsqlBatchShape;
   out APlan: TPgsqlUpdatePlan): Boolean;
 
 { Run a planned rewrite: one Parse+Bind per call, per-entry results in
-  AddBatch order (zero for unmatched, one for matched). AChunkStart is
-  the zero-based index of the chunk's first entry (single-chunk callers
-  pass 0; chunking arrives with a later card). Raises on post-send
-  failure; never falls back or replays. }
+  AddBatch order within the chunk (zero for unmatched, one for
+  matched). Returned ordinals map to local chunk slots (ord - 1); the
+  Execute orchestrator appends chunk results in order, so the assembled
+  array carries chunkStart + (ord - 1) for a chunk starting at
+  chunkStart, without ever trusting server return order. Raises on
+  post-send failure; never falls back or replays. }
 function PgsqlRunBatchUpdate(ASession: TPgsqlSession;
-  const APlan: TPgsqlUpdatePlan; ACount, AChunkStart: Int;
+  const APlan: TPgsqlUpdatePlan; ACount: Int;
   ADeadlineMs: Int64): TSqlCommandResults;
 
 implementation
@@ -332,7 +336,7 @@ begin
 end;
 
 function PgsqlRunBatchUpdate(ASession: TPgsqlSession;
-  const APlan: TPgsqlUpdatePlan; ACount, AChunkStart: Int;
+  const APlan: TPgsqlUpdatePlan; ACount: Int;
   ADeadlineMs: Int64): TSqlCommandResults;
 var
   Oids: array of Int;
@@ -376,7 +380,7 @@ begin
           'PostgreSQL batch UPDATE returned ordinal ' +
           IntToStr(Ord) + ' for ' + IntToStr(ACount) +
           ' entries');
-      Idx := AChunkStart + (Ord - 1);
+      Idx := Ord - 1;
       R.HasRowsAffected := True;
       R.RowsAffected := 1;
       Result.Items[Idx] := R;

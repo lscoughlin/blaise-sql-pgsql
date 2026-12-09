@@ -22,6 +22,7 @@
 #                     BLAISE_PGSQL_LIVE=1 in the caller environment.
 #   SKIP_UNIT=1       skip the pasbuild unit gate (script validation only).
 #   SKIP_BASIC=1      skip the Z1 live basic lane (consumer + live units).
+#   SKIP_BATCH=1      skip the U5 live batch lane (batch Execute suites).
 #   BLAISE_SQL_SRC    blaise-sql checkout for the install lane
 #                     (default: <driver>/../blaise-sql).
 #   PB_TEST_ARGS      extra args for the live pasbuild test invocation
@@ -31,7 +32,7 @@
 #
 # Exit status: 0 when the unit gate, bring-up, every reference check,
 # the Z1 live basic lane (live-gated Blaise suites + clean consumer
-# diffed against psql) all pass.
+# diffed against psql) and the U5 live batch lane all pass.
 
 set -eu
 
@@ -226,16 +227,21 @@ fi
 
 # --- reference SQL (psql, ON_ERROR_STOP) -----------------------------------
 log "database  : $TEST_DB"
-log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_basic.sql"
+log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_basic.sql $FIXTURES/003_batch.sql"
 export PGSSLMODE=verify-full
 # Fixtures stream over stdin (not -f) so a caller-supplied PSQL that
 # runs elsewhere (e.g. docker exec) can still read them.
+# 002_arrays.sql stays a standalone psql reference (no Blaise test reads
+# its tables); 003_batch.sql is applied because the U5 live suites write
+# its batch_exec_* tables.
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/001_base.sql" >>"$RUNLOG" 2>&1 \
   || fail "fixture migration failed"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/002_arrays.sql" >>"$RUNLOG" 2>&1 \
   || fail "array fixture failed"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/003_basic.sql" >>"$RUNLOG" 2>&1 \
   || fail "basic fixture failed"
+"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/003_batch.sql" >>"$RUNLOG" 2>&1 \
+  || fail "batch fixture failed"
 
 log "reference : version/ssl/session checks"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q \
@@ -349,6 +355,46 @@ else
   fi
 fi
 
+# --- U5 batch lane ---------------------------------------------------------
+# Live-gated Blaise suites: Pgsql.Test.BatchExecute (U5 chunking/size/
+# deadline policy, tx wiring, chunked ordinals, later-chunk failures,
+# named-set FK recovery, benchmark) plus Pgsql.Test.BatchWrite (U3/U4/U6
+# rewrites, which need the fixed catalog probe to take the driver path).
+# All connect with smPrefer and pass on the TLS-only lane.
+BATCH_STATE="SKIPPED"
+if [ "${SKIP_BATCH:-0}" = 1 ]; then
+  log "batch lane  : SKIPPED (SKIP_BATCH=1)"
+elif [ "${SKIP_BASIC:-0}" = 1 ]; then
+  log "batch lane  : SKIPPED (SKIP_BASIC=1 holds the live env too)"
+else
+  [ -n "${PB:-}" ] || fail "PB (pasbuild) not set"
+  [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
+  if [ -z "${PG_TEST_DSN:-}" ]; then
+    export BLAISE_PGSQL_HOST="$TEST_HOST"
+    export BLAISE_PGSQL_PORT="$TEST_PORT"
+    export BLAISE_PGSQL_USER="$TEST_ROLE"
+    export BLAISE_PGSQL_PASSWORD="$(cat "$PGPASSWORD_FILE")"
+    export BLAISE_PGSQL_DB="$TEST_DB"
+    export BLAISE_PGSQL_LIVE=1
+  else
+    [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+      || fail "dedicated DSN mode needs BLAISE_PGSQL_LIVE=1 with BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB preset"
+  fi
+  log "batch lane  : live Blaise suites (BLAISE_PGSQL_LIVE=1)"
+  BATCHLOG="$LOGDIR/batch-$RUNSTAMP.log"
+  for PB_PROFILE in debug release; do
+    log "batch lane  : profile $PB_PROFILE"
+    # shellcheck disable=SC2086
+    (cd "$PROJECT_ROOT" && "$PB" test-compile -p "$PB_PROFILE" --compiler "$BLAISE" ${PB_TEST_ARGS:-}) >"$BATCHLOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$BATCHLOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "batch test-compile ($PB_PROFILE) failed"; }
+    (cd "$PROJECT_ROOT/target" && ./TestRunner --suite TBatchExecuteTests,TBatchWriteTests --verbose) >>"$BATCHLOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$BATCHLOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "batch live suites ($PB_PROFILE) failed"; }
+    grep -E "OK \(|FAIL" "$BATCHLOG.$PB_PROFILE" | tail -3 | tee -a "$RUNLOG" || true
+  done
+  log "batch lane  : PASS (debug+release)"
+  BATCH_STATE="PASS"
+fi
+
 # Never leak the test password or the Blaise live password into later output.
 unset BLAISE_PGSQL_PASSWORD || true
 unset PGPASSWORD || true
@@ -358,6 +404,6 @@ if [ -n "${PG_TEST_DSN:-}" ]; then
 else
   BRINGUP="cluster"
 fi
-log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE db=$TEST_DB"
+log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE batch=$BATCH_STATE db=$TEST_DB"
 [ -n "${PG_TEST_DSN:-}" ] || cp "$SERVERLOG" "$LOGDIR/server-$RUNSTAMP.log" || true
 log "logs      : $RUNLOG"
