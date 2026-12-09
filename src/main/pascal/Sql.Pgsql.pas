@@ -283,7 +283,9 @@ type
       acknowledgement. }
     procedure RunControl(const ASql, AWhat, AWantTag: string;
       ADeadlineMs: Int64; out ASent: Boolean);
-    function MapCommitError(E: Exception): Exception;
+    function MapControlError(E: Exception; ASent: Boolean;
+      const AWhat: string): Exception;
+    function MapCommitError(E: Exception; ASent: Boolean): Exception;
   public
     constructor Create(ASession: TPgsqlSession);
     destructor Destroy; override;
