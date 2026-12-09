@@ -1417,10 +1417,15 @@ var
   C: TPgsqlCursor;
   Script: string;
 begin
+  { Reset now restores the baseline over the wire (card Z2 over the
+    G10 pump): each clean reset consumes one DISCARD ALL reply. The
+    reset under an active execution still raises before sending. }
   Script := TrustScript() +
+    SCommand('DISCARD ALL') + SReady(PgsqlReadyIdle) +
     SParseComplete() + SParamDesc(NoOids()) + SRowDescInt4('n') +
     SBindComplete() + SRowDescInt4('n') + SDataRowInt4(1) +
-    SCommand('SELECT 1') + SReady(PgsqlReadyIdle);
+    SCommand('SELECT 1') + SReady(PgsqlReadyIdle) +
+    SCommand('DISCARD ALL') + SReady(PgsqlReadyIdle);
   AssertEquals('open', True, OpenScripted(Script, 2, S, T, Clock));
   try
     DS := TPgsqlDriverSession.Create(S);
