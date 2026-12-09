@@ -188,17 +188,12 @@ type
     constructor Create(ASession: TPgsqlDriverSession;
       APattern: TSqlNamedVariablePattern);
     destructor Destroy; override;
-    { The CreateCommandSet overload group is overridden member by
-      member (each repeats the `overload` directive so its vtable key
-      matches the base slot): only the full deadline form runs, and it
-      reports card C1 until command sets land. The shorter forms raise
-      the same verdict instead of staying abstract — an instantiable
-      connection cannot carry unimplemented abstract members. }
-    function CreateCommandSet: TSqlCommandSet; overload; override;
-    function CreateCommandSet(const ASavepointName: string): TSqlCommandSet;
-      overload; override;
+    { Only one member of the CreateCommandSet overload group can be
+      overridden from another unit (compiler limitation): the full
+      overload carries the deadline form. The shorter forms stay
+      abstract until card C1. }
     function CreateCommandSet(const ASavepointName: string;
-      const AOp: TSqlOperation): TSqlCommandSet; overload; override;
+      const AOp: TSqlOperation): TSqlCommandSet; override;
     function Prepare(const ASql: string): TSqlStatement; override;
     function PrepareBatch(const ASql: string): TBatchStatement;
       override;
@@ -2010,19 +2005,6 @@ end;
 procedure TPgConnection.CursorReleased;
 begin
   FActiveCursor := False;
-end;
-
-function TPgConnection.CreateCommandSet: TSqlCommandSet;
-begin
-  raise FailUnsupported('command-set',
-    'PostgreSQL: command sets arrive with card C1');
-end;
-
-function TPgConnection.CreateCommandSet(
-  const ASavepointName: string): TSqlCommandSet;
-begin
-  raise FailUnsupported('command-set',
-    'PostgreSQL: command sets arrive with card C1');
 end;
 
 function TPgConnection.CreateCommandSet(const ASavepointName: string;
