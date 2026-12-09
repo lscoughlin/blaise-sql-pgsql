@@ -191,9 +191,10 @@ type
     { Only one member of the CreateCommandSet overload group can be
       overridden from another unit (compiler limitation): the full
       overload carries the deadline form. The shorter forms stay
-      abstract until card C1. }
+      abstract until card C1. The single override still spells
+      `overload` — without it the compiler matches no vtable slot. }
     function CreateCommandSet(const ASavepointName: string;
-      const AOp: TSqlOperation): TSqlCommandSet; override;
+      const AOp: TSqlOperation): TSqlCommandSet; overload; override;
     function Prepare(const ASql: string): TSqlStatement; override;
     function PrepareBatch(const ASql: string): TBatchStatement;
       override;
