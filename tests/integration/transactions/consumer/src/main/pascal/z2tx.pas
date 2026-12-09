@@ -118,12 +118,21 @@ begin
     Fail('insert count');
 end;
 
+procedure ClearProbe(DB: TSqlConnection);
+var
+  Res: TSqlCommandResult;
+begin
+  Res := DB.Exec('DELETE FROM z2_probe', NoParams(), SqlNoDeadline());
+  if Res.RowsAffected < 0 then
+    Fail('clear probe');
+end;
+
 { Acknowledged commit is observer-visible; confirmed rollback is not. }
 procedure CommitRollbackProbe(DB: TSqlConnection);
 var
   Tx: TSqlTransaction;
 begin
-  DB.Exec('DELETE FROM z2_probe', NoParams(), SqlNoDeadline());
+  ClearProbe(DB);
   Tx := DB.BeginTransaction(SqlDefaultTxOptions(), SqlNoDeadline());
   try
     InsertRow(Tx, 1, 'one');
@@ -195,7 +204,7 @@ var
   Raised: Boolean;
   Ids: string;
 begin
-  DB.Exec('DELETE FROM z2_probe', NoParams(), SqlNoDeadline());
+  ClearProbe(DB);
   Tx := DB.BeginTransaction(SqlDefaultTxOptions(), SqlNoDeadline());
   try
     InsertRow(Tx, 1, 'a');

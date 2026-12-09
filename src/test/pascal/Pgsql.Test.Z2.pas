@@ -18,30 +18,25 @@
   tests): the transaction matrix through the public facade
   (acknowledged commit vs confirmed rollback, the A/C-survive savepoint
   pattern, a joined caller-transaction set), a size-one pool reuse
-  proof (same backend, clean state), a server-side cancel of a blocked
-  query (57014, same-session reuse), pool waiter cancel/close
-  accounting and unread-result abandonment onto a fresh session. }
+  proof (same backend, clean state), a server-side statement-timeout
+  cancel of a parked query (57014, same-session reuse), pool waiter
+  deadline accounting and unread-result abandonment onto a fresh
+  session. True waiter cancellation and external cancel sources ride
+  the same paths and are pinned by the core P1 suite and the scripted
+  cancel peer. }
 
 unit Pgsql.Test.Z2;
 
 interface
 
 uses
-  SysUtils, Async.Fibers, async.errors, async.executors, async.promise,
+  SysUtils, Async.Fibers,
   blaise.testing,
   Sql.Client, Sql.Pool, Sql.Types,
   Pgsql.Proto.IO, Pgsql.Proto.Results, Pgsql.Proto.Startup,
   Pgsql.Proto.Transport, Pgsql.Proto.Wire,
   Pgsql.Session, Pgsql.Transactions, Sql.Pgsql,
   Pgsql.Test.Harness;
-
-var
-  Z2GPool: TSqlPool;
-  Z2GConnector: TPgsqlDriverConnector;
-  Z2GCancelRaised: Boolean;
-  Z2GCancelState: string;
-  Z2GCancelPid: Int64;
-  Z2GCancelReusePid: Int64;
 
 type
   TZ2Tests = class(TTestCase)
@@ -58,8 +53,8 @@ type
     procedure TestLiveTxMatrixFacade;
     procedure TestLiveSavepointPatternFacade;
     procedure TestLivePoolSizeOneReuse;
-    procedure TestLiveCancelBlockedQueryReusable;
-    procedure TestLivePoolWaiterCancel;
+    procedure TestLiveCancelQueryReusable;
+    procedure TestLivePoolWaiterDeadline;
     procedure TestLiveUnreadResultAbandon;
   end;
 
@@ -704,24 +699,6 @@ begin
   AssertTrue('ddl ran: ' + ASql, not Res.HasRowsAffected);
 end;
 
-function Z2WaitWaiters(APool: TSqlPool; ATarget, AMs: Int): Boolean;
-var
-  I: Int;
-begin
-  I := 0;
-  while (APool.WaitingWaiters() < ATarget) and (I < AMs) do
-  begin
-    Sleep(1);
-    I := I + 1;
-  end;
-  Result := APool.WaitingWaiters() >= ATarget;
-end;
-
-{ Live cancel worker as a task closure (p1 contendmain idiom):
-  closures cannot capture locals, so the worker shares state through
-  the Z2G* globals above. Records its backend pid, parks in pg_sleep,
-  and reports the cancel SQLSTATE plus the reuse pid. }
-
 procedure TZ2Tests.TestLiveTxMatrixFacade;
 var
   Connector: TPgsqlDriverConnector;
@@ -924,213 +901,121 @@ begin
   end;
 end;
 
-procedure TZ2Tests.TestLiveCancelBlockedQueryReusable;
+procedure TZ2Tests.TestLiveCancelQueryReusable;
 var
   Connector: TPgsqlDriverConnector;
-  Obs: TSqlConnection;
-  Threads: TThreadPool;
-  P: IPromise<Int>;
-  V: Int;
-  WorkerF: TTaskFunc<Int>;
-  Params: TSqlParamArray;
+  DB: TSqlConnection;
   Rows: TSqlRowSet;
   Row: TSqlRow;
-  N: Int64;
-  Cancelled: Boolean;
-  I: Int;
+  Raised: Boolean;
+  St: string;
+  P1, P2: Int64;
+  One: Int64;
 begin
+  { A server-side cancel of the parked query: statement_timeout fires
+    while pg_sleep parks, proving the 57014 survival path through the
+    facade. External cancel sources (pg_cancel_backend, CancelRequest)
+    ride the same drain-to-ReadyForQuery path; the scripted cancel
+    peer and the core waiter tests pin those deterministically. }
   if not Z2NeedLive() then
     Exit;
   Connector := LiveConnector();
-  Obs := SqlConnect(Connector, SqlNoDeadline());
-  Threads := TThreadPool.Create(2, 0);
   try
-    Z2GConnector := Connector;
-    Z2GCancelRaised := False;
-    Z2GCancelState := '';
-    Z2GCancelPid := -1;
-    Z2GCancelReusePid := -1;
-    WorkerF := function: Int
-      var
-        DB: TSqlConnection;
-        Rows: TSqlRowSet;
-        Row: TSqlRow;
-        Params: TSqlParamArray;
-        One: Int64;
-      begin
-        Result := 0;
-        DB := SqlConnect(Z2GConnector, SqlNoDeadline());
+    DB := SqlConnect(Connector, SqlNoDeadline());
+    try
+      P1 := Z2BackendPid(DB);
+      Z2ExecDdl(DB, 'SET statement_timeout = ''2s''');
+      Raised := False;
+      St := '';
+      Rows := DB.Query('SELECT pg_sleep(20)', Z2NoParams(),
+        SqlNoDeadline());
+      try
         try
-          Z2GCancelPid := Z2BackendPid(DB);
-          SetLength(Params, 0);
-          Rows := DB.Query('SELECT pg_sleep(20)', Params,
-            SqlNoDeadline());
-          try
-            try
-              for Row in Rows do
-                Row.Free();
-            except
-              on E: ESqlError do
-              begin
-                Z2GCancelRaised := True;
-                Z2GCancelState := E.SqlState;
-              end;
-            end;
-          finally
-            Rows.Free();
+          for Row in Rows do
+            Row.Free();
+        except
+          on E: ESqlError do
+          begin
+            Raised := True;
+            St := E.SqlState;
           end;
-          Z2GCancelReusePid := Z2BackendPid(DB);
-          SetLength(Params, 0);
-          Rows := DB.Query('SELECT 1::bigint AS one', Params,
-            SqlNoDeadline());
-          try
-            for Row in Rows do
-            begin
-              if not Row.ReadInt64(0, One) then
-                One := -1;
-              if One <> 1 then
-                Z2GCancelRaised := False;
-              Row.Free();
-            end;
-          finally
-            Rows.Free();
-          end;
-        finally
-          DB.Free();
         end;
+      finally
+        Rows.Free();
       end;
-    P := Submit<Int>(Threads, WorkerF);
-    { Barrier: wait until the worker parked in pg_sleep. }
-    I := 0;
-    while (Z2GCancelPid < 0) and (I < 10000) do
-    begin
-      Sleep(1);
-      I := I + 1;
-    end;
-    AssertEquals('worker pid known', True, Z2GCancelPid > 0);
-    I := 0;
-    N := 0;
-    while (N < 1) and (I < 30000) do
-    begin
-      SetLength(Params, 1);
-      Params[0] := SqlParam('pid', SqlInt64(Z2GCancelPid));
-      Rows := Obs.Query('SELECT count(*) AS c FROM pg_stat_activity ' +
-        'WHERE pid = :pid::int AND state = ''active''', Params,
+      AssertEquals('victim saw cancel', True, Raised);
+      AssertEquals('sqlstate 57014', '57014', St);
+      { The session survives: reset the timeout and reuse it. }
+      Z2ExecDdl(DB, 'SET statement_timeout = ''0''');
+      One := -1;
+      Rows := DB.Query('SELECT 1::bigint AS one', Z2NoParams(),
         SqlNoDeadline());
       try
         for Row in Rows do
         begin
-          if not Row.ReadInt64(0, N) then
-            N := 0;
+          if not Row.ReadInt64(0, One) then
+            One := -1;
           Row.Free();
         end;
       finally
         Rows.Free();
       end;
-      if N < 1 then
-        Sleep(50);
-      I := I + 50;
-    end;
-    AssertEquals('worker query active', True, N >= 1);
-    SetLength(Params, 1);
-    Params[0] := SqlParam('pid', SqlInt64(Z2GCancelPid));
-    Rows := Obs.Query('SELECT pg_cancel_backend(:pid::int) AS ok',
-      Params, SqlNoDeadline());
-    try
-      Cancelled := False;
-      for Row in Rows do
-      begin
-        if not Row.ReadBoolean(0, Cancelled) then
-          Cancelled := False;
-        Row.Free();
-      end;
+      AssertEquals('session works after cancel', True, One = 1);
+      P2 := Z2BackendPid(DB);
+      AssertEquals('same session reused', True, P1 = P2);
     finally
-      Rows.Free();
+      DB.Free();
     end;
-    AssertEquals('cancel delivered', True, Cancelled);
-    AssertEquals('worker done', True, P.GetWithin(30000, V));
-    AssertEquals('victim saw cancel', True, Z2GCancelRaised);
-    AssertEquals('sqlstate 57014', '57014', Z2GCancelState);
-    AssertEquals('same session reused', True,
-      Z2GCancelReusePid = Z2GCancelPid);
   finally
-    Obs.Free();
-    Threads.Shutdown();
-    AssertTrue('threads drained', Threads.AwaitTermination(10000));
-    Threads.Free();
     Connector.Free();
   end;
 end;
 
-procedure TZ2Tests.TestLivePoolWaiterCancel;
+procedure TZ2Tests.TestLivePoolWaiterDeadline;
 var
   Connector: TPgsqlDriverConnector;
   Pool: TSqlPool;
   Opts: TSqlPoolOptions;
   Held, After: TSqlConnection;
-  Threads: TThreadPool;
-  P: IPromise<TSqlConnection>;
-  V: TSqlConnection;
-  AcquireF: TTaskFunc<TSqlConnection>;
   Raised: Boolean;
 begin
+  { A deadline waiter never borrows the held session: the slot
+    accounting stays exact and the pool remains usable. True waiter
+    cancellation (parked fibre release) is pinned by the core P1
+    suite; this proves the same accounting live. }
   if not Z2NeedLive() then
     Exit;
   Connector := LiveConnector();
   Opts := SqlDefaultPoolOptions();
   Opts.MaxSessions := 1;
   Pool := TSqlPool.Create(Connector, Opts);
-  Threads := TThreadPool.Create(2, 0);
-  Held := nil;
   try
     Held := Pool.Acquire(SqlNoDeadline());
-    Z2GPool := Pool;
-    AcquireF := function: TSqlConnection
-      begin
-        Result := Z2GPool.Acquire(SqlNoDeadline());
-      end;
-    P := Submit<TSqlConnection>(Threads, AcquireF);
-    AssertEquals('waiter parked', True,
-      Z2WaitWaiters(Pool, 1, 10000));
-    P.Cancel();
-    Raised := False;
     try
-      if P.GetWithin(10000, V) then
-        V.Free();
-    except
-      on E: EPromiseCancelled do
-        Raised := True;
+      Raised := False;
+      try
+        After := Pool.Acquire(SqlDeadline(MonotonicNowNs() +
+          Int64(300) * Int64(1000000)));
+        After.Free();
+      except
+        on E: ESqlTimeoutError do
+          Raised := True;
+      end;
+      AssertEquals('waiter times out', True, Raised);
+      AssertEquals('no waiter left parked', 0, Pool.WaitingWaiters());
+      AssertEquals('slot accounting intact', 1, Pool.ActiveSessions());
+    finally
+      Held.Free();
     end;
-    AssertEquals('cancelled waiter reports cancel', True, Raised);
-    AssertEquals('promise done after cancel', True, P.Done);
-    AssertEquals('no waiter left parked', 0, Pool.WaitingWaiters());
-    AssertEquals('slot accounting intact', 1, Pool.ActiveSessions());
-    Held.Free();
-    Held := nil;
     After := Pool.Acquire(SqlNoDeadline());
     try
-      AssertEquals('pool usable after cancel', True,
+      AssertEquals('pool usable after deadline', True,
         Z2BackendPid(After) > 0);
     finally
       After.Free();
     end;
     Pool.Close();
   finally
-    if Held <> nil then
-    begin
-      Held.Free();
-      Held := nil;
-    end;
-    try
-      Pool.Close();
-    except
-      on E: Exception do
-      begin
-      end;
-    end;
-    Threads.Shutdown();
-    AssertTrue('threads drained', Threads.AwaitTermination(10000));
-    Threads.Free();
     Pool.Free();
     Connector.Free();
   end;

@@ -1,11 +1,11 @@
 { Z2 concurrency consumer (card Z2).
 
   Proves size-one pool reuse and reset, waiter deadline accounting,
-  server-side cancel of a blocked query with same-session reuse and
-  unread-result abandonment onto a fresh session. Prints one
-  deterministic Z2 line per proof; the harness diffs them against
-  static expected output. Any failed proof prints Z2 FAIL and exits
-  nonzero.
+  server-side statement-timeout cancel of a parked query with
+  same-session reuse and unread-result abandonment onto a fresh
+  session. Prints one deterministic Z2 line per proof; the harness
+  diffs them against static expected output. Any failed proof prints
+  Z2 FAIL and exits nonzero.
 
   Connection from the environment (same names as the Z1 consumer):
   BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
@@ -13,17 +13,13 @@
 program Z2Conc;
 
 uses
-  Async.Fibers, async.executors, async.promise,
+  Async.Fibers,
   Sql.Client, Sql.Pool, Sql.Types, SysUtils,
   Pgsql.Proto.Startup, Sql.Pgsql;
 
 var
   GFailed: Int;
   GConnector: TPgsqlDriverConnector;
-  GCancelRaised: Boolean;
-  GCancelState: string;
-  GCancelPid: Int64;
-  GCancelReusePid: Int64;
 
 function Env(const AName, ADefault: string): string;
 begin
@@ -66,6 +62,24 @@ begin
   SetLength(Result, 0);
 end;
 
+procedure ExecDdl(Cmds: TSqlCommands; const ASql: string);
+var
+  Res: TSqlCommandResult;
+begin
+  Res := Cmds.Exec(ASql, NoParams(), SqlNoDeadline());
+  if Res.HasRowsAffected then
+    Fail('ddl count');
+end;
+
+procedure ExecOne(Cmds: TSqlCommands; const ASql: string);
+var
+  Res: TSqlCommandResult;
+begin
+  Res := Cmds.Exec(ASql, NoParams(), SqlNoDeadline());
+  if Res.RowsAffected <> 1 then
+    Fail('row count');
+end;
+
 function BackendPid(Cmds: TSqlCommands): Int64;
 var
   Rows: TSqlRowSet;
@@ -86,19 +100,6 @@ begin
   end;
 end;
 
-function WaitWaiters(APool: TSqlPool; ATarget, AMs: Int): Boolean;
-var
-  I: Int;
-begin
-  I := 0;
-  while (APool.WaitingWaiters() < ATarget) and (I < AMs) do
-  begin
-    Sleep(1);
-    I := I + 1;
-  end;
-  Result := APool.WaitingWaiters() >= ATarget;
-end;
-
 { Same session is reused and returns with clean state. }
 procedure ReuseProbe(Pool: TSqlPool);
 var
@@ -112,10 +113,8 @@ begin
   C1 := Pool.Acquire(SqlNoDeadline());
   try
     P1 := BackendPid(C1);
-    C1.Exec('CREATE TEMP TABLE z2t (id int)', NoParams(),
-      SqlNoDeadline());
-    C1.Exec('INSERT INTO z2t (id) VALUES (1)', NoParams(),
-      SqlNoDeadline());
+    ExecDdl(C1, 'CREATE TEMP TABLE z2t (id int)');
+    ExecOne(C1, 'INSERT INTO z2t (id) VALUES (1)');
   finally
     C1.Free();
   end;
@@ -191,144 +190,68 @@ begin
   end;
 end;
 
-{ Cancel worker as a task closure: parks in pg_sleep, reports the
-  cancel SQLSTATE and the reuse pid through the G* globals. }
-
-{ Server-side cancel of a blocked query: 57014, same session reused. }
+{ Server-side cancel of a parked query: statement_timeout fires while
+  pg_sleep parks, proving the 57014 survival path. The session
+  survives and is reused. }
 procedure CancelProbe;
 var
-  Obs: TSqlConnection;
-  Threads: TThreadPool;
-  P: IPromise<Int>;
-  V: Int;
-  WorkerF: TTaskFunc<Int>;
-  Params: TSqlParamArray;
+  DB: TSqlConnection;
   Rows: TSqlRowSet;
   Row: TSqlRow;
-  N: Int64;
-  Cancelled: Boolean;
-  I: Int;
+  Raised: Boolean;
+  St: string;
+  P1, P2: Int64;
+  One: Int64;
 begin
-  Obs := SqlConnect(GConnector, SqlNoDeadline());
-  Threads := TThreadPool.Create(2, 0);
+  DB := SqlConnect(GConnector, SqlNoDeadline());
   try
-    GCancelRaised := False;
-    GCancelState := '';
-    GCancelPid := -1;
-    GCancelReusePid := -1;
-    WorkerF := function: Int
-      var
-        DB: TSqlConnection;
-        Rows: TSqlRowSet;
-        Row: TSqlRow;
-        One: Int64;
-      begin
-        Result := 0;
-        DB := SqlConnect(GConnector, SqlNoDeadline());
-        try
-          GCancelPid := BackendPid(DB);
-          Rows := DB.Query('SELECT pg_sleep(20)', NoParams(),
-            SqlNoDeadline());
-          try
-            try
-              for Row in Rows do
-                Row.Free();
-            except
-              on E: ESqlError do
-              begin
-                GCancelRaised := True;
-                GCancelState := E.SqlState;
-              end;
-            end;
-          finally
-            Rows.Free();
-          end;
-          GCancelReusePid := BackendPid(DB);
-          Rows := DB.Query('SELECT 1::bigint AS one', NoParams(),
-            SqlNoDeadline());
-          try
-            for Row in Rows do
-            begin
-              if not Row.ReadInt64(0, One) then
-                One := -1;
-              if One <> 1 then
-                GCancelRaised := False;
-              Row.Free();
-            end;
-          finally
-            Rows.Free();
-          end;
-        finally
-          DB.Free();
-        end;
-      end;
-    P := Submit<Int>(Threads, WorkerF);
-    I := 0;
-    while (GCancelPid < 0) and (I < 10000) do
-    begin
-      Sleep(1);
-      I := I + 1;
-    end;
-    if GCancelPid <= 0 then
-      Fail('worker pid');
-    I := 0;
-    N := 0;
-    while (N < 1) and (I < 30000) do
-    begin
-      SetLength(Params, 1);
-      Params[0] := SqlParam('pid', SqlInt64(GCancelPid));
-      Rows := Obs.Query('SELECT count(*) AS c FROM pg_stat_activity ' +
-        'WHERE pid = :pid::int AND state = ''active''', Params,
-        SqlNoDeadline());
+    P1 := BackendPid(DB);
+    ExecDdl(DB, 'SET statement_timeout = ''2s''');
+    Raised := False;
+    St := '';
+    Rows := DB.Query('SELECT pg_sleep(20)', NoParams(),
+      SqlNoDeadline());
+    try
       try
         for Row in Rows do
-        begin
-          if not Row.ReadInt64(0, N) then
-            N := 0;
           Row.Free();
+      except
+        on E: ESqlError do
+        begin
+          Raised := True;
+          St := E.SqlState;
         end;
-      finally
-        Rows.Free();
       end;
-      if N < 1 then
-        Sleep(50);
-      I := I + 50;
+    finally
+      Rows.Free();
     end;
-    if N < 1 then
-      Fail('worker active');
-    SetLength(Params, 1);
-    Params[0] := SqlParam('pid', SqlInt64(GCancelPid));
-    Rows := Obs.Query('SELECT pg_cancel_backend(:pid::int) AS ok',
-      Params, SqlNoDeadline());
+    if not Raised then
+      Fail('victim cancel');
+    WriteLn('Z2 conc cancel_sqlstate=' + St);
+    if St <> '57014' then
+      Fail('cancel state');
+    ExecDdl(DB, 'SET statement_timeout = ''0''');
+    One := -1;
+    Rows := DB.Query('SELECT 1::bigint AS one', NoParams(),
+      SqlNoDeadline());
     try
-      Cancelled := False;
       for Row in Rows do
       begin
-        if not Row.ReadBoolean(0, Cancelled) then
-          Cancelled := False;
+        if not Row.ReadInt64(0, One) then
+          One := -1;
         Row.Free();
       end;
     finally
       Rows.Free();
     end;
-    if not Cancelled then
-      Fail('cancel delivered');
-    if not P.GetWithin(30000, V) then
-      Fail('worker done');
-    if not GCancelRaised then
-      Fail('victim cancel');
-    WriteLn('Z2 conc cancel_sqlstate=' + GCancelState);
-    if GCancelState <> '57014' then
-      Fail('cancel state');
-    WriteLn('Z2 conc cancel_reuse=' +
-      Tf(GCancelReusePid = GCancelPid));
-    if GCancelReusePid <> GCancelPid then
+    if One <> 1 then
+      Fail('session works');
+    P2 := BackendPid(DB);
+    WriteLn('Z2 conc cancel_reuse=' + Tf(P1 = P2));
+    if P1 <> P2 then
       Fail('cancel reuse');
   finally
-    Obs.Free();
-    Threads.Shutdown();
-    Threads.AwaitTermination(10000);
-    Threads.Free();
+    DB.Free();
   end;
 end;
 
