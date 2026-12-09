@@ -191,54 +191,8 @@ begin
   end;
 end;
 
-{ Worker for the cancel proof: parks in pg_sleep, reports the cancel
-  SQLSTATE and the reuse pid. }
-function CancelWorker: Int;
-var
-  DB: TSqlConnection;
-  Rows: TSqlRowSet;
-  Row: TSqlRow;
-  One: Int64;
-begin
-  Result := 0;
-  DB := SqlConnect(GConnector, SqlNoDeadline());
-  try
-    GCancelPid := BackendPid(DB);
-    Rows := DB.Query('SELECT pg_sleep(20)', NoParams(),
-      SqlNoDeadline());
-    try
-      try
-        for Row in Rows do
-          Row.Free();
-      except
-        on E: ESqlError do
-        begin
-          GCancelRaised := True;
-          GCancelState := E.SqlState;
-        end;
-      end;
-    finally
-      Rows.Free();
-    end;
-    GCancelReusePid := BackendPid(DB);
-    Rows := DB.Query('SELECT 1::bigint AS one', NoParams(),
-      SqlNoDeadline());
-    try
-      for Row in Rows do
-      begin
-        if not Row.ReadInt64(0, One) then
-          One := -1;
-        if One <> 1 then
-          GCancelRaised := False;
-        Row.Free();
-      end;
-    finally
-      Rows.Free();
-    end;
-  finally
-    DB.Free();
-  end;
-end;
+{ Cancel worker as a task closure: parks in pg_sleep, reports the
+  cancel SQLSTATE and the reuse pid through the G* globals. }
 
 { Server-side cancel of a blocked query: 57014, same session reused. }
 procedure CancelProbe;
@@ -262,7 +216,52 @@ begin
     GCancelState := '';
     GCancelPid := -1;
     GCancelReusePid := -1;
-    WorkerF := CancelWorker;
+    WorkerF := function: Int
+      var
+        DB: TSqlConnection;
+        Rows: TSqlRowSet;
+        Row: TSqlRow;
+        One: Int64;
+      begin
+        Result := 0;
+        DB := SqlConnect(GConnector, SqlNoDeadline());
+        try
+          GCancelPid := BackendPid(DB);
+          Rows := DB.Query('SELECT pg_sleep(20)', NoParams(),
+            SqlNoDeadline());
+          try
+            try
+              for Row in Rows do
+                Row.Free();
+            except
+              on E: ESqlError do
+              begin
+                GCancelRaised := True;
+                GCancelState := E.SqlState;
+              end;
+            end;
+          finally
+            Rows.Free();
+          end;
+          GCancelReusePid := BackendPid(DB);
+          Rows := DB.Query('SELECT 1::bigint AS one', NoParams(),
+            SqlNoDeadline());
+          try
+            for Row in Rows do
+            begin
+              if not Row.ReadInt64(0, One) then
+                One := -1;
+              if One <> 1 then
+                GCancelRaised := False;
+              Row.Free();
+            end;
+          finally
+            Rows.Free();
+          end;
+        finally
+          DB.Free();
+        end;
+      end;
     P := Submit<Int>(Threads, WorkerF);
     I := 0;
     while (GCancelPid < 0) and (I < 10000) do

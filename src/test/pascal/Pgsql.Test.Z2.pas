@@ -717,56 +717,10 @@ begin
   Result := APool.WaitingWaiters() >= ATarget;
 end;
 
-{ Worker for the live cancel proof: records its backend pid, parks in
-  pg_sleep, and reports the cancel SQLSTATE plus the reuse pid. }
-function Z2CancelWorker: Int;
-var
-  DB: TSqlConnection;
-  Rows: TSqlRowSet;
-  Row: TSqlRow;
-  Params: TSqlParamArray;
-  One: Int64;
-begin
-  Result := 0;
-  DB := SqlConnect(Z2GConnector, SqlNoDeadline());
-  try
-    Z2GCancelPid := Z2BackendPid(DB);
-    SetLength(Params, 0);
-    Rows := DB.Query('SELECT pg_sleep(20)', Params, SqlNoDeadline());
-    try
-      try
-        for Row in Rows do
-          Row.Free();
-      except
-        on E: ESqlError do
-        begin
-          Z2GCancelRaised := True;
-          Z2GCancelState := E.SqlState;
-        end;
-      end;
-    finally
-      Rows.Free();
-    end;
-    Z2GCancelReusePid := Z2BackendPid(DB);
-    SetLength(Params, 0);
-    Rows := DB.Query('SELECT 1::bigint AS one', Params,
-      SqlNoDeadline());
-    try
-      for Row in Rows do
-      begin
-        if not Row.ReadInt64(0, One) then
-          One := -1;
-        if One <> 1 then
-          Z2GCancelRaised := False;
-        Row.Free();
-      end;
-    finally
-      Rows.Free();
-    end;
-  finally
-    DB.Free();
-  end;
-end;
+{ Live cancel worker as a task closure (p1 contendmain idiom):
+  closures cannot capture locals, so the worker shares state through
+  the Z2G* globals above. Records its backend pid, parks in pg_sleep,
+  and reports the cancel SQLSTATE plus the reuse pid. }
 
 procedure TZ2Tests.TestLiveTxMatrixFacade;
 var
@@ -996,7 +950,55 @@ begin
     Z2GCancelState := '';
     Z2GCancelPid := -1;
     Z2GCancelReusePid := -1;
-    WorkerF := Z2CancelWorker;
+    WorkerF := function: Int
+      var
+        DB: TSqlConnection;
+        Rows: TSqlRowSet;
+        Row: TSqlRow;
+        Params: TSqlParamArray;
+        One: Int64;
+      begin
+        Result := 0;
+        DB := SqlConnect(Z2GConnector, SqlNoDeadline());
+        try
+          Z2GCancelPid := Z2BackendPid(DB);
+          SetLength(Params, 0);
+          Rows := DB.Query('SELECT pg_sleep(20)', Params,
+            SqlNoDeadline());
+          try
+            try
+              for Row in Rows do
+                Row.Free();
+            except
+              on E: ESqlError do
+              begin
+                Z2GCancelRaised := True;
+                Z2GCancelState := E.SqlState;
+              end;
+            end;
+          finally
+            Rows.Free();
+          end;
+          Z2GCancelReusePid := Z2BackendPid(DB);
+          SetLength(Params, 0);
+          Rows := DB.Query('SELECT 1::bigint AS one', Params,
+            SqlNoDeadline());
+          try
+            for Row in Rows do
+            begin
+              if not Row.ReadInt64(0, One) then
+                One := -1;
+              if One <> 1 then
+                Z2GCancelRaised := False;
+              Row.Free();
+            end;
+          finally
+            Rows.Free();
+          end;
+        finally
+          DB.Free();
+        end;
+      end;
     P := Submit<Int>(Threads, WorkerF);
     { Barrier: wait until the worker parked in pg_sleep. }
     I := 0;
