@@ -49,7 +49,9 @@ uses
   Pgsql.Proto.Results, Pgsql.Proto.Startup, Pgsql.Proto.Transport,
   Pgsql.Proto.Wire, Pgsql.Auth, Pgsql.Codecs.Scalar, Pgsql.Codecs.Rich,
   Pgsql.Connection, Pgsql.Connector, Pgsql.Cursor, Pgsql.Extended,
-  Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup, Pgsql.Transport;
+  Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup, Pgsql.Transport,
+  Pgsql.Batch.Shape, Pgsql.Batch.Keys, Pgsql.Batch.Insert,
+  Pgsql.Batch.Update, Pgsql.Batch.Delete;
 
 const
   PgsqlDriverName = 'blaise-sql-pgsql';
@@ -205,11 +207,16 @@ type
     procedure Finish(const AOp: TSqlOperation); override;
   end;
 
-  { Driver session: one TPgsqlSession plus the codec/binding map. }
+  { Driver session: one TPgsqlSession plus the codec/binding map.
+    The batch shape cache (U2) is N-independent: values never enter its
+    key, so rebound batches reuse the same shape entry. The UNNEST
+    rewrites (U3/U4/U6) execute through TryExecBatch; any decline
+    returns False and the core runs its ordered scalar fallback. }
   TPgsqlDriverSession = class(TSqlDriverSession)
   private
     FSession: TPgsqlSession;
     FDiscarded: Boolean;
+    FShapeCache: TPgsqlShapeCache;
     function RunExec(const ASql: string;
       const AParamOids: array of Int;
       const AParams: array of TPgsqlExtendedParam; ADeadlineMs: Int64;
@@ -225,6 +232,9 @@ type
       const AOp: TSqlOperation): TSqlCommandResult; override;
     function OpenCursor(const ACmd: TSqlBoundCommand;
       const AOp: TSqlOperation): TSqlDriverCursor; override;
+    function TryExecBatch(const AEntries: array of TSqlBoundCommand;
+      const AOp: TSqlOperation;
+      out AResults: TSqlCommandResults): Boolean; override;
     procedure CheckTransactional(const ACmd: TSqlBoundCommand;
       const AOp: TSqlOperation); override;
     procedure BeginTx(const AOptions: TSqlTxOptions;
@@ -1048,6 +1058,7 @@ begin
       sdRetire);
   FSession := ASession;
   FDiscarded := False;
+  FShapeCache := TPgsqlShapeCache.Create(PgsqlDefaultShapeCacheSize);
 end;
 
 destructor TPgsqlDriverSession.Destroy;
@@ -1058,6 +1069,7 @@ begin
     on E: Exception do
       ;
   end;
+  FShapeCache.Free();
   FSession.Free();
   inherited Destroy();
 end;
@@ -1315,6 +1327,104 @@ begin
       raise MapError(E, 'query');
   end;
   Result := TPgsqlDriverCursor.Create(Cur);
+end;
+
+{ Optional batch hook (rewrite contract, cards U3/U4/U6). The core
+  dispatches only nonempty PrepareBatch queues here. Entries arrive
+  already bound with $n-rendered SQL (translation is positional by
+  then), so the shape is described from the rendered statement: native
+  marker ordinals index the binds array directly. One catalog probe
+  proves the target, then exactly one Parse+Bind per batch runs through
+  the session. Any decline returns False before anything batch-shaped
+  is sent and the core runs its ordered scalar fallback; post-send
+  failures raise with no fallback or replay. }
+function TPgsqlDriverSession.TryExecBatch(
+  const AEntries: array of TSqlBoundCommand;
+  const AOp: TSqlOperation;
+  out AResults: TSqlCommandResults): Boolean;
+var
+  Shape: TPgsqlBatchShape;
+  Cat: TPgsqlTableCatalog;
+  Deadline: Int64;
+  I: Int;
+  InsPlan: TPgsqlInsertPlan;
+  UpdPlan: TPgsqlUpdatePlan;
+  DelPlan: TPgsqlDeletePlan;
+begin
+  Result := False;
+  AResults := nil;
+  if FDiscarded then
+    raise FailState('batch', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  if Length(AEntries) = 0 then
+    Exit;
+  I := 1;
+  while I < Length(AEntries) do
+  begin
+    if (AEntries[I].Sql <> AEntries[0].Sql) or
+      (AEntries[I].Pattern <> AEntries[0].Pattern) then
+      Exit;
+    I := I + 1;
+  end;
+  Shape := FShapeCache.Get(AEntries[0].Sql, ppColon,
+    PgsqlDefaultLexicalSettings());
+  if not Shape.Ok then
+    Exit;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    Cat := PgsqlFetchTableCatalog(FSession, Shape.Schema, Shape.Table,
+      Shape.HasSchema, Deadline);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      Exit;
+  end;
+  if not Cat.Found then
+    Exit;
+  case Shape.Kind of
+    bsInsert:
+      begin
+        if not PgsqlPlanBatchInsert(Shape, Cat, AEntries, InsPlan) then
+          Exit;
+        try
+          AResults := PgsqlRunBatchInsert(FSession, InsPlan,
+            Length(AEntries), Deadline);
+        except
+          on E: Exception do
+            raise MapError(E, 'batch');
+        end;
+        Result := True;
+      end;
+    bsUpdate:
+      begin
+        if not PgsqlPlanBatchUpdate(Shape, Cat, AEntries, UpdPlan) then
+          Exit;
+        try
+          AResults := PgsqlRunBatchUpdate(FSession, UpdPlan,
+            Length(AEntries), 0, Deadline);
+        except
+          on E: Exception do
+            raise MapError(E, 'batch');
+        end;
+        Result := True;
+      end;
+    bsDelete:
+      begin
+        if not PgsqlPlanBatchDelete(Shape, Cat, AEntries, DelPlan) then
+          Exit;
+        try
+          AResults := PgsqlRunBatchDelete(FSession, DelPlan,
+            Length(AEntries), 0, Deadline);
+        except
+          on E: Exception do
+            raise MapError(E, 'batch');
+        end;
+        Result := True;
+      end;
+  else
+    Exit;
+  end;
 end;
 
 procedure TPgsqlDriverSession.BeginTx(const AOptions: TSqlTxOptions;
