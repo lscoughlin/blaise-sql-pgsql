@@ -104,6 +104,11 @@ type
     function PrepareCount: Int;
     function Generation: Int64;
     function ReadyStatus: TPgsqlReadyStatus;
+    { Backend cancel identity captured at startup (G11 keys its
+      CancelRequest off this PID/secret pair). Zero PID means the
+      identity was never captured. }
+    function BackendPid: Int;
+    function BackendSecret: Int;
     function NowMs: Int64;
   end;
 
@@ -355,6 +360,16 @@ end;
 function TPgsqlSession.ReadyStatus: TPgsqlReadyStatus;
 begin
   Result := FStatus;
+end;
+
+function TPgsqlSession.BackendPid: Int;
+begin
+  Result := FConn.BackendPid();
+end;
+
+function TPgsqlSession.BackendSecret: Int;
+begin
+  Result := FConn.BackendSecret();
 end;
 
 function TPgsqlSession.NowMs: Int64;

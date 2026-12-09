@@ -48,8 +48,9 @@ uses
   Pgsql.Proto.IO, Pgsql.Proto.Messages, Pgsql.Proto.Oids,
   Pgsql.Proto.Results, Pgsql.Proto.Startup, Pgsql.Proto.Transport,
   Pgsql.Proto.Wire, Pgsql.Auth, Pgsql.Codecs.Scalar, Pgsql.Codecs.Rich,
-  Pgsql.Connection, Pgsql.Connector, Pgsql.Cursor, Pgsql.Extended,
-  Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup, Pgsql.Transport;
+  Pgsql.Connection, Pgsql.Connector, Pgsql.Copy, Pgsql.Cursor,
+  Pgsql.Extended, Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup,
+  Pgsql.Transport;
 
 const
   PgsqlDriverName = 'blaise-sql-pgsql';
@@ -65,6 +66,37 @@ type
   { Driver failure Discrete from protocol failures: binding mistakes
     (session stays usable) vs state failures (session retires). }
   EPgsqlDriverError = class(EPgsqlError);
+
+  { Streaming COPY FROM STDIN handle on one checked-out session (card
+    G12). Every call checks the lease guard first: a handle retained
+    past its checkout's close or discard raises ESqlStateError without
+    touching the session, so it can never disturb a later borrower.
+    WriteChunk streams bounded CopyData frames, Finish settles with
+    CopyDone (reporting the 'COPY n' count), AbortCopy settles with
+    CopyFail (raising the server error). The writer holds the session
+    op throughout, so a concurrent execution on the same session is
+    rejected as busy; generation, transaction-status and cancellation
+    behavior ride the shared session path. COPY TO and other COPY modes
+    are separate API work. }
+  TPgCopyIn = class(TObject)
+  private
+    FGuard: TSqlLeaseGuard;
+    FWriter: TPgsqlCopyWriter;
+    procedure CheckLive(const AOp: string);
+  public
+    constructor Create(AGuard: TSqlLeaseGuard; AWriter: TPgsqlCopyWriter);
+    destructor Destroy; override;
+    { Stream one chunk (empty chunks are skipped). Raises ESqlStateError
+      when finished (the session is untouched and healthy). }
+    procedure WriteChunk(const AData: string; const AOp: TSqlOperation);
+    { Settle with CopyDone and report the affected count. Idempotent:
+      a second call returns the stored tag. }
+    function Finish(const AOp: TSqlOperation): TSqlCommandResult;
+    { Settle with CopyFail and raise the server error. Quiet when the
+      execution already finished. }
+    procedure AbortCopy(const AReason: string; const AOp: TSqlOperation);
+    function IsFinished: Boolean;
+  end;
 
   { One preserved unknown-type value: OID, wire format and bounded raw
     bytes. Converting one raises ESqlConversionError. }
@@ -155,12 +187,17 @@ type
     constructor Create(ASession: TPgsqlDriverSession;
       APattern: TSqlNamedVariablePattern);
     destructor Destroy; override;
-    { Only one member of the CreateCommandSet overload group can be
-      overridden from another unit (compiler limitation): the full
-      overload carries the deadline form. The shorter forms stay
-      abstract until card C1. }
+    { The CreateCommandSet overload group is overridden member by
+      member (each repeats the `overload` directive so its vtable key
+      matches the base slot): only the full deadline form runs, and it
+      reports card C1 until command sets land. The shorter forms raise
+      the same verdict instead of staying abstract — an instantiable
+      connection cannot carry unimplemented abstract members. }
+    function CreateCommandSet: TSqlCommandSet; overload; override;
+    function CreateCommandSet(const ASavepointName: string): TSqlCommandSet;
+      overload; override;
     function CreateCommandSet(const ASavepointName: string;
-      const AOp: TSqlOperation): TSqlCommandSet; override;
+      const AOp: TSqlOperation): TSqlCommandSet; overload; override;
     function Prepare(const ASql: string): TSqlStatement; override;
     function PrepareBatch(const ASql: string): TBatchStatement;
       override;
@@ -285,6 +322,13 @@ type
     procedure CommitTx(const AOp: TSqlOperation);
     procedure RollbackTx(const AOp: TSqlOperation);
     function TxActive: Boolean;
+    { Start a streaming COPY FROM STDIN on this session. The returned
+      handle is single-use: WriteChunk chunks, then Finish or AbortCopy.
+      The COPY runs inside the native transaction when one is active.
+      Raises ESqlBindingError before touching the wire when the
+      statement is not a parameter-free single COPY ... FROM STDIN. }
+    function BeginCopyIn(const ASql: string;
+      const AOp: TSqlOperation): TPgCopyIn;
   end;
 
   { Capability factory minting TPgNativeCommands on the checkout's
@@ -426,7 +470,8 @@ begin
   end;
   if (E is EPgsqlTransportError) or (E is EPgsqlExtendedError) or
     (E is EPgsqlSessionError) or (E is EPgsqlConnectionError) or
-    (E is EPgsqlCursorError) or (E is EPgsqlStartupError) then
+    (E is EPgsqlCursorError) or (E is EPgsqlStartupError) or
+    (E is EPgsqlCopyError) then
   begin
     Result := FailState(AOp, E.Message, sdRetire);
     Exit;
@@ -1821,6 +1866,19 @@ begin
   FActiveCursor := False;
 end;
 
+function TPgConnection.CreateCommandSet: TSqlCommandSet;
+begin
+  raise FailUnsupported('command-set',
+    'PostgreSQL: command sets arrive with card C1');
+end;
+
+function TPgConnection.CreateCommandSet(
+  const ASavepointName: string): TSqlCommandSet;
+begin
+  raise FailUnsupported('command-set',
+    'PostgreSQL: command sets arrive with card C1');
+end;
+
 function TPgConnection.CreateCommandSet(const ASavepointName: string;
   const AOp: TSqlOperation): TSqlCommandSet;
 begin
@@ -1995,6 +2053,106 @@ begin
   S := AConnector.Open(AOp);
   DS := S as TPgsqlDriverSession;
   Result := TPgConnection.Create(DS, ColonPrefix);
+end;
+
+{ TPgCopyIn }
+
+constructor TPgCopyIn.Create(AGuard: TSqlLeaseGuard;
+  AWriter: TPgsqlCopyWriter);
+begin
+  inherited Create();
+  if AGuard = nil then
+    raise FailState('copy', 'PostgreSQL: COPY needs a checkout guard',
+      sdRetire);
+  if AWriter = nil then
+    raise FailState('copy', 'PostgreSQL: COPY needs a writer',
+      sdRetire);
+  FGuard := AGuard;
+  FWriter := AWriter;
+end;
+
+destructor TPgCopyIn.Destroy;
+begin
+  if FWriter <> nil then
+  begin
+    try
+      FWriter.Free();
+    except
+      on E: Exception do
+        ;
+    end;
+    FWriter := nil;
+  end;
+  inherited Destroy();
+end;
+
+procedure TPgCopyIn.CheckLive(const AOp: string);
+begin
+  if FGuard = nil then
+    raise FailState(AOp, 'PostgreSQL: COPY has no checkout guard',
+      sdRetire);
+  { Revoked by the checkout's close or discard: the retained handle
+    fails here, before any byte reaches the session, so a later
+    borrower on the same physical session is untouched. }
+  FGuard.Check();
+  if FWriter = nil then
+    raise FailState(AOp, 'PostgreSQL: COPY writer is gone', sdRetire);
+end;
+
+procedure TPgCopyIn.WriteChunk(const AData: string;
+  const AOp: TSqlOperation);
+begin
+  CheckLive('copy-write');
+  if FWriter.IsFinished() then
+    raise FailState('copy-write',
+      'PostgreSQL: COPY already finished', sdUsable);
+  try
+    FWriter.WriteChunk(AData, OpDeadlineMs(AOp));
+  except
+    on E: Exception do
+      raise MapError(E, 'copy-write');
+  end;
+end;
+
+function TPgCopyIn.Finish(const AOp: TSqlOperation): TSqlCommandResult;
+var
+  Tag: TPgsqlCommandResult;
+begin
+  Result.HasRowsAffected := False;
+  Result.RowsAffected := 0;
+  CheckLive('copy-finish');
+  try
+    FWriter.Finish(OpDeadlineMs(AOp));
+    Tag := FWriter.Tag();
+  except
+    on E: Exception do
+      raise MapError(E, 'copy-finish');
+  end;
+  if Tag.Rows >= 0 then
+  begin
+    Result.HasRowsAffected := True;
+    Result.RowsAffected := Tag.Rows;
+  end;
+end;
+
+procedure TPgCopyIn.AbortCopy(const AReason: string;
+  const AOp: TSqlOperation);
+begin
+  CheckLive('copy-abort');
+  try
+    FWriter.AbortCopy(AReason, OpDeadlineMs(AOp));
+  except
+    on E: Exception do
+      raise MapError(E, 'copy-abort');
+  end;
+end;
+
+function TPgCopyIn.IsFinished: Boolean;
+begin
+  if FWriter = nil then
+    Result := True
+  else
+    Result := FWriter.IsFinished();
 end;
 
 { TPgNativeCommandsFactory }
@@ -2204,6 +2362,44 @@ end;
 function TPgNativeCommands.TxActive: Boolean;
 begin
   Result := FTxActive;
+end;
+
+function TPgNativeCommands.BeginCopyIn(const ASql: string;
+  const AOp: TSqlOperation): TPgCopyIn;
+var
+  Writer: TPgsqlCopyWriter;
+begin
+  CheckSession('copy');
+  { Gate the statement before the session op is claimed: a rejection
+    leaves no bytes on the wire and the session usable. Every gate
+    failure (transaction control, shape, markers) is a caller binding
+    mistake on a healthy session. }
+  try
+    PgsqlCheckCopySql(ASql);
+  except
+    on E: EPgsqlError do
+      raise FailBind('copy', 'PostgreSQL: ' + E.Message);
+  end;
+  Writer := nil;
+  try
+    Writer := TPgsqlCopyWriter.Create(FSession.InnerSession, ASql,
+      DeadlineMs(AOp));
+  except
+    on E: Exception do
+      raise MapError(E, 'copy');
+  end;
+  Result := nil;
+  try
+    Result := TPgCopyIn.Create(FGuard, Writer);
+  except
+    on E: Exception do
+    begin
+      { The handle never took ownership: quiet-abort the writer so the
+        server is not left waiting for CopyData. }
+      Writer.Free();
+      raise;
+    end;
+  end;
 end;
 
 function PgNativeCommands(AConn: TSqlConnection): TPgNativeCommands;
