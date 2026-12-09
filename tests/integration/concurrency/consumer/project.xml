@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>z2-concurrency-consumer</name>
+  <version>1.0.0</version>
+  <description>Z2 concurrency consumer: size-one pool reuse and reset proof, waiter deadline accounting, server-side cancel of a blocked query with same-session reuse, and unread-result abandonment onto a fresh session. Prints deterministic Z2 lines; the integration harness diffs them against static expected output.</description>
+
+  <build>
+    <mainSource>z2conc.pas</mainSource>
+    <executableName>z2conc</executableName>
+  </build>
+
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <name>blaise-sql-pgsql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
+</project>

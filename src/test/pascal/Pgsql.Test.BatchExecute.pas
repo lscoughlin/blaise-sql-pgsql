@@ -425,6 +425,78 @@ begin
   end;
 end;
 
+{ Frontend Query count (simple-protocol control statements). }
+function XXCountQuery(const AOutbox: string): Int;
+var
+  Tags: string;
+  I: Int;
+begin
+  Result := -1;
+  if not XXTags(AOutbox, Tags) then
+    Exit;
+  Result := 0;
+  I := 0;
+  while I < Length(Tags) do
+  begin
+    if Byte(Tags[I]) = PgsqlTagQuery then
+      Result := Result + 1;
+    I := I + 1;
+  end;
+end;
+
+{ Nth Query payload (0-based) among the frontend frames: the SQL text. }
+function XXNthQuery(const AOutbox: string; AWant: Int;
+  out AQuery: string): Boolean;
+var
+  R: TPgsqlReader;
+  Msg: TPgsqlOwnedMessage;
+  Len, I, Seen: Int;
+  Skip: string;
+  FR: TPgsqlReader;
+begin
+  Result := False;
+  R := TPgsqlReader.Create();
+  try
+    R.Feed(AOutbox);
+    if not R.TryReadInt32BE(Len) then
+      Exit;
+    I := 0;
+    while I < Len - 4 do
+    begin
+      if not R.TryReadBytes(1, Skip) then
+        Exit;
+      I := I + 1;
+    end;
+    Seen := 0;
+    while PgsqlTakeFrontendFrame(R, Msg) do
+    begin
+      try
+        if Msg.Tag <> PgsqlTagQuery then
+          Continue;
+        if Seen <> AWant then
+        begin
+          Seen := Seen + 1;
+          Continue;
+        end;
+        FR := TPgsqlReader.Create();
+        try
+          FR.Feed(Msg.Payload);
+          if not FR.TryReadCString(AQuery) then
+            Exit;
+          Result := True;
+          Exit;
+        finally
+          FR.Free();
+        end;
+      finally
+        Msg.Free();
+      end;
+    end;
+  finally
+    R.Free();
+  end;
+end;
+
 { Nth Bind body (0-based): param format codes and result formats. }
 function XXNthBindFormats(const AOutbox: string; AWant: Int;
   out AFormats: TXBIntArray; out AResultFormats: TXBIntArray): Boolean;
@@ -1169,13 +1241,12 @@ begin
   end;
 end;
 
-{ --- scripted transaction verbs (U5 driver tx wiring) --- }
+{ --- scripted transaction verbs (merged tx wiring: Z2 simple-protocol
+  control statements over the live session) --- }
 
 function XXControlReply(const ATag: string; AStatus: Byte): string;
 begin
-  Result := XXParseComplete() + XXParamDesc([]) + XXNoData() +
-    XXBindComplete() + XXNoData() + XXCommand(ATag) +
-    XXReady(AStatus);
+  Result := XXCommand(ATag) + XXReady(AStatus);
 end;
 
 procedure TBatchExecuteTests.TestTxBeginCommitScripted;
@@ -1186,7 +1257,6 @@ var
   Clock: TFakeClock;
   DS: TPgsqlDriverSession;
   Q: string;
-  O: TXBIntArray;
 begin
   Script := XXStartup() +
     XXControlReply('BEGIN', PgsqlReadyInTx) +
@@ -1200,14 +1270,15 @@ begin
     DS.BeginTx(SqlDefaultTxOptions(), SqlNoDeadline());
     AssertEquals('in transaction', True,
       DS.InnerSession.ReadyStatus() = rsInTransaction);
-    AssertEquals('begin parsed', True, XXNthParse(T.Outbox, 0, Q, O));
+    AssertEquals('begin sent', True, XXNthQuery(T.Outbox, 0, Q));
     AssertEquals('begin sql',
       'BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE', Q);
     DS.Commit(SqlNoDeadline());
     AssertEquals('back to idle', True,
       DS.InnerSession.ReadyStatus() = rsIdle);
-    AssertEquals('commit parsed', True, XXNthParse(T.Outbox, 1, Q, O));
+    AssertEquals('commit sent', True, XXNthQuery(T.Outbox, 1, Q));
     AssertEquals('commit sql', 'COMMIT', Q);
+    AssertEquals('two control queries', 2, XXCountQuery(T.Outbox));
   finally
     DS.Free();
     if S <> nil then
@@ -1225,7 +1296,6 @@ var
   Clock: TFakeClock;
   DS: TPgsqlDriverSession;
   Q: string;
-  O: TXBIntArray;
   Got: Boolean;
 begin
   Script := XXStartup() +
@@ -1240,17 +1310,17 @@ begin
     S := nil;
     DS.BeginTx(SqlDefaultTxOptions(), SqlNoDeadline());
     DS.CreateSavepoint('u5batch', SqlNoDeadline());
-    AssertEquals('savepoint parsed', True,
-      XXNthParse(T.Outbox, 1, Q, O));
+    AssertEquals('savepoint sent', True,
+      XXNthQuery(T.Outbox, 1, Q));
     AssertEquals('savepoint sql', 'SAVEPOINT "u5batch"', Q);
     DS.RollbackToSavepoint('u5batch', SqlNoDeadline());
-    AssertEquals('rollback-to parsed', True,
-      XXNthParse(T.Outbox, 2, Q, O));
+    AssertEquals('rollback-to sent', True,
+      XXNthQuery(T.Outbox, 2, Q));
     AssertEquals('rollback-to sql',
       'ROLLBACK TO SAVEPOINT "u5batch"', Q);
     DS.ReleaseSavepoint('u5batch', SqlNoDeadline());
-    AssertEquals('release parsed', True,
-      XXNthParse(T.Outbox, 3, Q, O));
+    AssertEquals('release sent', True,
+      XXNthQuery(T.Outbox, 3, Q));
     AssertEquals('release sql', 'RELEASE SAVEPOINT "u5batch"', Q);
     DS.Rollback(SqlNoDeadline());
     AssertEquals('back to idle', True,
@@ -1259,11 +1329,11 @@ begin
     try
       DS.CreateSavepoint('', SqlNoDeadline());
     except
-      on E: ESqlBindingError do
+      on E: ESqlStateError do
         Got := True;
     end;
     AssertEquals('empty name rejected', True, Got);
-    AssertEquals('no send on bad name', 5, XXCountParse(T.Outbox));
+    AssertEquals('no send on bad name', 5, XXCountQuery(T.Outbox));
   finally
     DS.Free();
     if S <> nil then
@@ -1297,7 +1367,7 @@ begin
         Got := True;
     end;
     AssertEquals('second begin rejected', True, Got);
-    AssertEquals('no second begin sent', 1, XXCountParse(T.Outbox));
+    AssertEquals('no second begin sent', 1, XXCountQuery(T.Outbox));
     AssertEquals('still in transaction', True,
       DS.InnerSession.ReadyStatus() = rsInTransaction);
   finally

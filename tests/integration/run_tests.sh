@@ -23,6 +23,7 @@
 #   SKIP_UNIT=1       skip the pasbuild unit gate (script validation only).
 #   SKIP_BASIC=1      skip the Z1 live basic lane (consumer + live units).
 #   SKIP_BATCH=1      skip the U5 live batch lane (batch Execute suites).
+#   SKIP_Z2=1         skip the Z2 live transactions/concurrency lane.
 #   BLAISE_SQL_SRC    blaise-sql checkout for the install lane
 #                     (default: <driver>/../blaise-sql).
 #   PB_TEST_ARGS      extra args for the live pasbuild test invocation
@@ -32,7 +33,9 @@
 #
 # Exit status: 0 when the unit gate, bring-up, every reference check,
 # the Z1 live basic lane (live-gated Blaise suites + clean consumer
-# diffed against psql) and the U5 live batch lane all pass.
+# diffed against psql), the U5 live batch lane and the Z2
+# transactions/concurrency lane (live TZ2Tests suite + clean consumers
+# + psql observer checks) all pass.
 
 set -eu
 
@@ -227,13 +230,14 @@ fi
 
 # --- reference SQL (psql, ON_ERROR_STOP) -----------------------------------
 log "database  : $TEST_DB"
-log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_basic.sql $FIXTURES/003_batch.sql"
+log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_basic.sql $FIXTURES/003_batch.sql $FIXTURES/004_z2.sql"
 export PGSSLMODE=verify-full
 # Fixtures stream over stdin (not -f) so a caller-supplied PSQL that
 # runs elsewhere (e.g. docker exec) can still read them.
 # 002_arrays.sql stays a standalone psql reference (no Blaise test reads
 # its tables); 003_batch.sql is applied because the U5 live suites write
-# its batch_exec_* tables.
+# its batch_exec_* tables, and 004_z2.sql because the Z2 lane writes
+# its z2_probe table.
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/001_base.sql" >>"$RUNLOG" 2>&1 \
   || fail "fixture migration failed"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/002_arrays.sql" >>"$RUNLOG" 2>&1 \
@@ -242,6 +246,8 @@ export PGSSLMODE=verify-full
   || fail "basic fixture failed"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/003_batch.sql" >>"$RUNLOG" 2>&1 \
   || fail "batch fixture failed"
+"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/004_z2.sql" >>"$RUNLOG" 2>&1 \
+  || fail "z2 fixture failed"
 
 log "reference : version/ssl/session checks"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q \
@@ -270,6 +276,23 @@ if [ -z "${PG_TEST_DSN:-}" ]; then
   esac
 fi
 
+# --- live environment (shared by the basic and z2 lanes) -------------------
+# Cluster mode publishes the bring-up connection; dedicated-DSN mode
+# requires a preset live environment from the caller.
+if [ "${SKIP_BASIC:-0}" = 1 ] && [ "${SKIP_Z2:-0}" = 1 ]; then
+  log "live env    : SKIPPED (no live lane)"
+elif [ -z "${PG_TEST_DSN:-}" ]; then
+  export BLAISE_PGSQL_HOST="$TEST_HOST"
+  export BLAISE_PGSQL_PORT="$TEST_PORT"
+  export BLAISE_PGSQL_USER="$TEST_ROLE"
+  export BLAISE_PGSQL_PASSWORD="$(cat "$PGPASSWORD_FILE")"
+  export BLAISE_PGSQL_DB="$TEST_DB"
+  export BLAISE_PGSQL_LIVE=1
+else
+  [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+    || fail "dedicated DSN mode needs BLAISE_PGSQL_LIVE=1 with BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB preset"
+fi
+
 # --- Z1 basic lane ---------------------------------------------------------
 # Live-gated Blaise suites: Pgsql.Test.Basic (the Z1 first consumer:
 # SCRAM/TLS session, scalar binds, NULL/bytea, decimals/temporal/
@@ -287,17 +310,8 @@ if [ "${SKIP_BASIC:-0}" = 1 ]; then
 else
   [ -n "${PB:-}" ] || fail "PB (pasbuild) not set"
   [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
-  if [ -z "${PG_TEST_DSN:-}" ]; then
-    export BLAISE_PGSQL_HOST="$TEST_HOST"
-    export BLAISE_PGSQL_PORT="$TEST_PORT"
-    export BLAISE_PGSQL_USER="$TEST_ROLE"
-    export BLAISE_PGSQL_PASSWORD="$(cat "$PGPASSWORD_FILE")"
-    export BLAISE_PGSQL_DB="$TEST_DB"
-    export BLAISE_PGSQL_LIVE=1
-  else
-    [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
-      || fail "dedicated DSN mode needs BLAISE_PGSQL_LIVE=1 with BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB preset"
-  fi
+  [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+    || fail "basic lane needs the live environment (see live env above)"
   log "basic lane  : live Blaise suites (BLAISE_PGSQL_LIVE=1)"
   BASICLOG="$LOGDIR/basic-$RUNSTAMP.log"
   # pasbuild test does not forward runner args (it only appends
@@ -395,6 +409,97 @@ else
   BATCH_STATE="PASS"
 fi
 
+# --- Z2 transactions/concurrency lane --------------------------------------
+# Live-gated Blaise suite: Pgsql.Test.Z2 (scripted fault-injection
+# peers run in the unit gate; the live half exercises transaction,
+# savepoint, cancellation and reset through the public facade) plus
+# the transactions/concurrency consumers, diffed against static
+# expected output with independent psql observer checks. The scripted
+# lost-acknowledgement peers are catalogued in
+# tests/integration/fault-injection/peers.adoc.
+Z2_STATE="SKIPPED"
+Z2CONSUMER_STATE="SKIPPED"
+if [ "${SKIP_Z2:-0}" = 1 ]; then
+  log "z2 lane     : SKIPPED (SKIP_Z2=1)"
+else
+  [ -n "${PB:-}" ] || fail "PB (pasbuild) not set"
+  [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
+  [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+    || fail "z2 lane needs the live environment (see live env above)"
+  log "z2 lane     : live Blaise suite TZ2Tests (BLAISE_PGSQL_LIVE=1)"
+  Z2LOG="$LOGDIR/z2-$RUNSTAMP.log"
+  # shellcheck disable=SC2086
+  for PB_PROFILE in debug release; do
+    log "z2 lane     : profile $PB_PROFILE"
+    (cd "$PROJECT_ROOT" && "$PB" test-compile -p "$PB_PROFILE" --compiler "$BLAISE" ${PB_TEST_ARGS:-}) >"$Z2LOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$Z2LOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "z2 test-compile ($PB_PROFILE) failed"; }
+    (cd "$PROJECT_ROOT/target" && ./TestRunner --suite TZ2Tests --verbose) >>"$Z2LOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$Z2LOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "z2 live suite ($PB_PROFILE) failed"; }
+    grep -E "OK \(|FAIL" "$Z2LOG.$PB_PROFILE" | tail -3 | tee -a "$RUNLOG" || true
+  done
+  log "z2 lane     : PASS (debug+release)"
+  Z2_STATE="PASS"
+
+  log "z2 consumer : install core + driver, build clean consumers"
+  BLAISE_SQL_SRC="${BLAISE_SQL_SRC:-$PROJECT_ROOT/../blaise-sql}"
+  [ -d "$BLAISE_SQL_SRC" ] || fail "blaise-sql checkout not found: $BLAISE_SQL_SRC"
+  (cd "$BLAISE_SQL_SRC" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql install failed (z2 lane)"
+  (cd "$PROJECT_ROOT" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql-pgsql install failed (z2 lane)"
+  Z2TX_DIR="$SCRIPT_DIR/transactions"
+  Z2CONC_DIR="$SCRIPT_DIR/concurrency"
+  (cd "$Z2TX_DIR/consumer" && "$PB" compile --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "z2tx consumer build failed"
+  (cd "$Z2CONC_DIR/consumer" && "$PB" compile --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "z2conc consumer build failed"
+  Z2TX_BIN="$Z2TX_DIR/consumer/target/z2tx"
+  Z2CONC_BIN="$Z2CONC_DIR/consumer/target/z2conc"
+  [ -x "$Z2TX_BIN" ] || fail "z2tx binary missing: $Z2TX_BIN"
+  [ -x "$Z2CONC_BIN" ] || fail "z2conc binary missing: $Z2CONC_BIN"
+
+  log "z2 consumer : tx matrix vs static expected"
+  printf '%s\n' \
+    'Z2 tx committed_visible=1' \
+    'Z2 tx rolledback_invisible=1' \
+    'Z2 tx joined_outcome=scoCallerOwned caller_visible=2' \
+    'Z2 tx savepoint_ids=1,3' >"$WORK/z2tx_expected.txt"
+  "$Z2TX_BIN" >"$WORK/z2tx_actual.txt" 2>>"$RUNLOG" || fail "z2tx consumer run failed"
+  # The consumer's trailing progress line has no static mirror.
+  grep -v '^Z2 tx done ' "$WORK/z2tx_actual.txt" >"$WORK/z2tx_cmp.txt"
+  if diff -u "$WORK/z2tx_expected.txt" "$WORK/z2tx_cmp.txt" | tee -a "$RUNLOG"; then
+    log "z2 consumer : tx PASS (static expected clean)"
+  else
+    cp "$WORK/z2tx_expected.txt" "$LOGDIR/z2tx-expected-$RUNSTAMP.txt" || true
+    cp "$WORK/z2tx_actual.txt" "$LOGDIR/z2tx-actual-$RUNSTAMP.txt" || true
+    fail "z2tx consumer output differs from expected"
+  fi
+  log "z2 observer : independent psql check of final tx state"
+  TXCOUNT="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT count(*) FROM z2_probe;")"
+  [ "$TXCOUNT" = "2" ] || fail "observer: expected 2 z2_probe rows, got $TXCOUNT"
+  TXIDS="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT string_agg(id::text, ',' ORDER BY id) FROM z2_probe;")"
+  [ "$TXIDS" = "1,3" ] || fail "observer: expected ids 1,3, got $TXIDS"
+
+  log "z2 consumer : concurrency proofs vs static expected"
+  printf '%s\n' \
+    'Z2 conc reuse=true' \
+    'Z2 conc reset_clean=true' \
+    'Z2 conc waiter_timeout=true waiters=0 active=1' \
+    'Z2 conc cancel_sqlstate=57014' \
+    'Z2 conc cancel_reuse=true' \
+    'Z2 conc abandon_fresh=true' >"$WORK/z2conc_expected.txt"
+  "$Z2CONC_BIN" >"$WORK/z2conc_actual.txt" 2>>"$RUNLOG" || fail "z2conc consumer run failed"
+  grep -v '^Z2 conc done ' "$WORK/z2conc_actual.txt" >"$WORK/z2conc_cmp.txt"
+  if diff -u "$WORK/z2conc_expected.txt" "$WORK/z2conc_cmp.txt" | tee -a "$RUNLOG"; then
+    log "z2 consumer : concurrency PASS (static expected clean)"
+    Z2CONSUMER_STATE="PASS"
+  else
+    cp "$WORK/z2conc_expected.txt" "$LOGDIR/z2conc-expected-$RUNSTAMP.txt" || true
+    cp "$WORK/z2conc_actual.txt" "$LOGDIR/z2conc-actual-$RUNSTAMP.txt" || true
+    fail "z2conc consumer output differs from expected"
+  fi
+fi
+
 # Never leak the test password or the Blaise live password into later output.
 unset BLAISE_PGSQL_PASSWORD || true
 unset PGPASSWORD || true
@@ -404,6 +509,6 @@ if [ -n "${PG_TEST_DSN:-}" ]; then
 else
   BRINGUP="cluster"
 fi
-log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE batch=$BATCH_STATE db=$TEST_DB"
+log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE batch=$BATCH_STATE z2=$Z2_STATE z2consumer=$Z2CONSUMER_STATE db=$TEST_DB"
 [ -n "${PG_TEST_DSN:-}" ] || cp "$SERVERLOG" "$LOGDIR/server-$RUNSTAMP.log" || true
 log "logs      : $RUNLOG"
