@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>blaise-sql-pgsql</name>
+  <version>0.1.0-SNAPSHOT</version>
+  <author>Blaise SQL contributors</author>
+  <license>Apache-2.0</license>
+  <description>Native Blaise PostgreSQL frontend: protocol 3.0 frames, TLS/TCP transport, SCRAM auth, binary codecs and extended-query session over the public blaise-sql driver contract</description>
+
+  <build>
+    <packaging>library</packaging>
+    <outputDirectory>target</outputDirectory>
+  </build>
+
+  <compilers>
+    <compiler>
+      <name>blaise</name>
+      <minimumVersion>0.16.0</minimumVersion>
+    </compiler>
+  </compilers>
+
+  <profiles>
+    <profile>
+      <id>debug</id>
+      <defines>
+        <define>DEBUG</define>
+      </defines>
+      <compilerOptions>
+        <option>--debug-opdf</option>
+      </compilerOptions>
+    </profile>
+    <profile>
+      <id>release</id>
+      <defines>
+        <define>RELEASE</define>
+      </defines>
+    </profile>
+  </profiles>
+
+  <test>
+    <framework>blaise</framework>
+    <testSource>TestRunner.pas</testSource>
+  </test>
+
+</project>

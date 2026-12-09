@@ -1,0 +1,5 @@
+# G0 hand-checked backend bytes, hex, one frame per line
+# AuthenticationOk: 'R' len 8 auth 0
+52 00000008 00000000
+# ReadyForQuery idle: 'Z' len 5 'I'
+5a 00000005 49

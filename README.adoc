@@ -1,0 +1,46 @@
+= blaise-sql-pgsql (card G0 scaffold)
+:toc:
+
+Native Blaise PostgreSQL frontend (protocol 3.0, binary extended-query path).
+Card G0 delivers the library manifest, fixture harness and frozen internal
+signatures; value codecs, transport security, auth and the session pump land
+in G1–G12.
+
+== Layout
+
+[source]
+----
+project.xml                  PasBuild library manifest (blaise backend)
+src/main/pascal/             production units (G0 freezes these shapes)
+  Pgsql.Proto.IO.pas         big-endian reader/writer, incremental feed
+  Pgsql.Proto.Messages.pas   owned messages vs bounded views, frame takes
+  Pgsql.Proto.Transport.pas  IPgsqlTransport, IPgsqlClock, deadline helpers
+  Pgsql.Proto.Startup.pas    TLS/auth modes, startup state, connect params
+  Pgsql.Proto.Oids.pas       type OIDs, format, codec registry contract
+  Pgsql.Proto.Results.pas    RowDescription/cells/tags/notices decoders
+  Pgsql.Connector.pas        public facade (core-independent until K0 join)
+src/test/pascal/
+  TestRunner.pas             registered suites + per-card anchors
+  Pgsql.Test.Harness.pas     scripted transport + fake clock
+  Pgsql.Test.G0.pas          G0 suite: goldens + one-byte replay
+src/test/resources/          hand-checked backend byte fixtures
+----
+
+== Build and test
+
+The toolchain owner pins the compiler; G0 was built against Blaise
+v0.17.0-SNAPSHOT (local) and v0.16.2/v0.17.0-SNAPSHOT (build host).
+Minimum compiler version is 0.16.0.
+
+[source,sh]
+----
+PB=pasbuild BLAISE=blaise
+"$PB" compile -p release --compiler "$BLAISE"
+"$PB" test --compiler "$BLAISE"
+----
+
+== Status
+
+* G0: scaffold only. `TPgsqlConnector.Connect` raises until G7 lands.
+* K0 join: this facade imports no `Sql.*` unit; compile it against the
+  merged core at the first core/driver join (coordinator gate).

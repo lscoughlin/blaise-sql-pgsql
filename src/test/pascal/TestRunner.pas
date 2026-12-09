@@ -1,0 +1,30 @@
+{ Test runner for blaise-sql-pgsql (card G0 scaffold).
+  Each card owns its test unit and registers it via initialization;
+  the runner pulls every suite in through uses. Per-card anchors:
+
+  G0  Pgsql.Test.G0        scaffold: frames over one-byte reads (this card)
+  G1  Pgsql.Test.Wire      golden bytes, split reads, -1 semantics
+  G2  Pgsql.Test.Transport TLS/handshake, deadlines, cleanup
+  G3  Pgsql.Test.Auth      SCRAM vectors, policy failures
+  G4  Pgsql.Test.Placeholders (Haiku)
+  G5  Pgsql.Test.CodecsScalar (Haiku)
+  G6  Pgsql.Test.CodecsRich
+  G7  Pgsql.Test.Startup   live + scripted transcripts
+  G8  Pgsql.Test.Extended  prepare/bind/execute pump
+  G9  Pgsql.Test.Session   cursor/result lifetime over live PG
+  G10 Pgsql.Test.Transactions
+  G11 Pgsql.Test.Cancel
+  G12 Pgsql.Test.Copy
+
+  Add the unit name to uses as its card lands; suites self-register. }
+
+program TestRunner;
+
+uses
+  blaise.testing,
+  blaise.testing.runner.text,
+  Pgsql.Test.G0;
+
+begin
+  Halt(RunAll());
+end.
