@@ -19,9 +19,13 @@
     error messages or traces; PgsqlWipe zeroes them when the exchange
     completes or fails.
 
-  Password preparation follows PostgreSQL: the UTF-8 password bytes are
-  used as-is (documented limitation — full SASLprep profile negotiation
-  is future work; ASCII passwords, including every RFC vector, are exact). }
+  Password preparation is fail-closed until SASLprep lands: a password
+  carrying any non-ASCII byte (>= 128) is rejected with an explicit
+  unsupported error instead of being silently passed through (unmapped
+  Unicode would authenticate as different bytes than the server expects).
+  Pure-ASCII passwords pass through as UTF-8 bytes unchanged — every RFC
+  vector is exact — with that UTF-8 pass-through documented as the
+  caveat, not a guarantee, for non-ASCII input. }
 
 unit Pgsql.Auth;
 
@@ -107,8 +111,10 @@ type
 procedure PgsqlWipe(var S: string);
 
 { Validate a proposed password (non-empty, no NUL bytes — a NUL cannot
-  travel in a NUL-terminated SASL string). Returns the UTF-8 bytes to use.
-  Raises EPgsqlAuthError otherwise. }
+  travel in a NUL-terminated SASL string). Fail-closed until SASLprep
+  lands: any byte >= 128 raises EPgsqlAuthError with an explicit
+  SASLprep-unsupported message (no silent UTF-8 pass-through). Pure-ASCII
+  passwords return unchanged. Never includes the password in the error. }
 function PgsqlPreparePassword(const APassword: string): string;
 
 { PBKDF2 with HMAC-SHA-256 (RFC 5802 Hi): U1 = HMAC(P, S + INT(1)),
@@ -173,6 +179,13 @@ begin
   begin
     if Byte(APassword[I]) = 0 then
       raise EPgsqlAuthError.Create('SCRAM: password carries NUL byte');
+    { Fail-closed until SASLprep lands: PostgreSQL applies the SASLprep
+      profile (RFC 4013) to passwords, so passing non-ASCII bytes through
+      unmapped would authenticate against a different string than the
+      server derives. Reject explicitly instead. }
+    if Byte(APassword[I]) >= 128 then
+      raise EPgsqlAuthError.Create(
+        'SCRAM: non-ASCII password unsupported until SASLprep lands');
     I := I + 1;
   end;
   Result := APassword;

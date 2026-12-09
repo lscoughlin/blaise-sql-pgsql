@@ -66,6 +66,9 @@ type
       another owner. }
     procedure EndOp(const AOwner: string);
     function OpOwner: string;
+    { Live transport for the G9 session pump (nil when closed). The
+      session borrows it under BeginOp/EndOp; it never takes ownership. }
+    function Transport: IPgsqlTransport;
     function Params: TPgsqlConnectionParams;
     function Progress: TPgsqlStartupProgress;
     function ReadyStatus: TPgsqlReadyStatus;
@@ -263,6 +266,11 @@ end;
 function TPgsqlConnection.OpOwner: string;
 begin
   Result := FOwner;
+end;
+
+function TPgsqlConnection.Transport: IPgsqlTransport;
+begin
+  Result := FTransport;
 end;
 
 function TPgsqlConnection.Params: TPgsqlConnectionParams;

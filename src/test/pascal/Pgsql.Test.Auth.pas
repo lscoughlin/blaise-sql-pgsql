@@ -34,6 +34,7 @@ type
     procedure TestAuthMethodCodes;
     procedure TestChannelBindingPolicy;
     procedure TestPasswordNeverLeaks;
+    procedure TestNonAsciiPasswordRejected;
     procedure TestRandomNonce;
     procedure TestWipe;
     procedure TestSaslInitialResponseFrame;
@@ -422,6 +423,53 @@ begin
       S: string;
     begin
       S := PgsqlPreparePassword('');
+    end);
+end;
+
+procedure TAuthTests.TestNonAsciiPasswordRejected;
+var
+  S, P: string;
+  Raised, Leaked, MentionsPrep: Boolean;
+begin
+  { Pure-ASCII passwords still pass through unchanged (UTF-8 caveat). }
+  S := PgsqlPreparePassword('pencil');
+  AssertEquals('ascii passthrough', 'pencil', S);
+  { A single non-ASCII byte fails closed with an explicit SASLprep error
+    that never echoes the password. }
+  P := 'p' + Chr(195) + Chr(164) + 'ssword';
+  Raised := False;
+  Leaked := False;
+  MentionsPrep := False;
+  try
+    S := PgsqlPreparePassword(P);
+  except
+    on E: EPgsqlAuthError do
+    begin
+      Raised := True;
+      Leaked := StrContains(E.Message, P);
+      MentionsPrep := StrContains(E.Message, 'SASLprep');
+    end;
+  end;
+  AssertEquals('non-ascii rejected', True, Raised);
+  AssertEquals('secret absent from error', False, Leaked);
+  AssertEquals('names SASLprep', True, MentionsPrep);
+  { Boundary: byte 127 passes, byte 128 fails. }
+  S := PgsqlPreparePassword('a' + Chr(127));
+  AssertEquals('del passthrough', 'a' + Chr(127), S);
+  AssertRaises('byte 128 rejected', 'EPgsqlAuthError',
+    procedure
+    var
+      T: string;
+    begin
+      T := PgsqlPreparePassword('a' + Chr(128));
+    end);
+  { The client constructor enforces the same gate (no bypass path). }
+  AssertRaises('client rejects non-ascii', 'EPgsqlAuthError',
+    procedure
+    var
+      C: TPgsqlScramClient;
+    begin
+      C := TPgsqlScramClient.Create('p' + Chr(195) + Chr(164) + 'ssword', '');
     end);
 end;
 

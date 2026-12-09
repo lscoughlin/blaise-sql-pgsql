@@ -41,4 +41,11 @@
     <testSource>TestRunner.pas</testSource>
   </test>
 
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
 </project>

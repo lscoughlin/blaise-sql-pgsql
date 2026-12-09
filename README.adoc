@@ -18,11 +18,25 @@ src/main/pascal/             production units (G0 freezes these shapes)
   Pgsql.Proto.Startup.pas    TLS/auth modes, startup state, connect params
   Pgsql.Proto.Oids.pas       type OIDs, format, codec registry contract
   Pgsql.Proto.Results.pas    RowDescription/cells/tags/notices decoders
-  Pgsql.Connector.pas        public facade (core-independent until K0 join)
+  Pgsql.Proto.Wire.pas       frames, builders, chunked fields, max sizes
+  Pgsql.Connector.pas        public facade (single session until P1)
+  Pgsql.Connection.pas       G7 session ownership (dial/TLS/startup/op lock)
+  Pgsql.Startup.pas          G7 startup pump over an open transport
+  Pgsql.Transport.pas        G2 TCP transport with caller deadlines
+  Pgsql.Transport.Tls.pas    G2 same-socket TLS upgrade
+  Pgsql.Auth.pas             G3 SCRAM-SHA-256 (SASLprep fail-closed)
+  Pgsql.Placeholders.pas     G4 named translation, native $n, classification
+  Pgsql.Codecs.Scalar.pas    G5 binary scalar codecs
+  Pgsql.Codecs.Rich.pas      G6 numerics, temporal, JSON/XML codecs
+  Pgsql.Extended.pas         G8 extended pump (Feed/Step/Done + prepare cache)
+  Pgsql.Session.pas          G9 physical session (cache, op lock, cancel)
+  Pgsql.Cursor.pas           G9 streaming cursor (one reader, spool, abandon)
+  Sql.Pgsql.pas              G9 Sql.* join (connector, session, native cmds)
 src/test/pascal/
   TestRunner.pas             registered suites + per-card anchors
   Pgsql.Test.Harness.pas     scripted transport + fake clock
   Pgsql.Test.G0.pas          G0 suite: goldens + one-byte replay
+  Pgsql.Test.Session.pas     G9 suite: scripted + live (BLAISE_PGSQL_LIVE=1)
 src/test/resources/          hand-checked backend byte fixtures
 ----
 
@@ -41,6 +55,16 @@ PB=pasbuild BLAISE=blaise
 
 == Status
 
-* G0: scaffold only. `TPgsqlConnector.Connect` raises until G7 lands.
-* K0 join: this facade imports no `Sql.*` unit; compile it against the
-  merged core at the first core/driver join (coordinator gate).
+* G9: single-session driver over public `Sql.*` contracts. `SqlConnect`
+  (core direct route) and `PgConnect` (driver checkout with working
+  native capability) serve one-shot Exec/Query; `PgNativeCommands`
+  serves unchanged positional SQL plus explicit native transactions on
+  the same session. Prepared statements wait on cross-unit
+  overload-group inheritance (compiler limitation); transactions,
+  pooling and command sets arrive with G10/P1/C1.
+* Core join: `Sql.Pgsql` declares a versioned dependency on
+  `blaise-sql` (`project.xml`); the installed core must be
+  `sql/integration` at the pinned revision before building.
+* Live gate: `BLAISE_PGSQL_LIVE=1` with `BLAISE_PGSQL_HOST/PORT/USER/`
+  `PASSWORD/DB` (defaults `127.0.0.1:55432`, `postgres`) runs the
+  acceptance row against PostgreSQL 18.

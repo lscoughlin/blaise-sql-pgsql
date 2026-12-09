@@ -30,7 +30,9 @@ uses
   Pgsql.Test.Placeholders,
   Pgsql.Test.CodecsScalar,
   Pgsql.Test.CodecsRich,
-  Pgsql.Test.Startup;
+  Pgsql.Test.Startup,
+  Pgsql.Test.Extended,
+  Pgsql.Test.Session;
 
 begin
   Halt(RunAll());
