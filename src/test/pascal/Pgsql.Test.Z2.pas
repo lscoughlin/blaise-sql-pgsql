@@ -40,6 +40,8 @@ uses
 
 type
   TZ2Tests = class(TTestCase)
+  private
+    function NeedLive: Boolean;
   published
     procedure TestBeginCommitCycle;
     procedure TestSavepointCycle;
@@ -576,7 +578,7 @@ begin
   Result := TPgsqlDriverConnector.Create(LiveParams(), nil);
 end;
 
-function Z2NeedLive: Boolean;
+function TZ2Tests.NeedLive: Boolean;
 begin
   if LiveEnabled() then
   begin
