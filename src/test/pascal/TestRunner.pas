@@ -40,6 +40,7 @@ uses
   Pgsql.Test.CodecsArrays,
   Pgsql.Test.BatchShape,
   Pgsql.Test.BatchWrite,
+  Pgsql.Test.BatchExecute,
   Pgsql.Test.Startup,
   Pgsql.Test.Extended,
   Pgsql.Test.Session,

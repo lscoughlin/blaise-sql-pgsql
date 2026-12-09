@@ -50,8 +50,9 @@ uses
   Pgsql.Proto.Wire, Pgsql.Auth, Pgsql.Codecs.Scalar, Pgsql.Codecs.Rich,
   Pgsql.Connection, Pgsql.Connector, Pgsql.Copy, Pgsql.Cursor,
   Pgsql.Extended, Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup,
-  Pgsql.Transport, Pgsql.Batch.Shape, Pgsql.Batch.Keys, Pgsql.Batch.Insert,
-  Pgsql.Batch.Update, Pgsql.Batch.Delete;
+  Pgsql.Transport, Pgsql.Transactions,
+  Pgsql.Batch.Shape, Pgsql.Batch.Keys, Pgsql.Batch.Insert,
+  Pgsql.Batch.Update, Pgsql.Batch.Delete, Pgsql.Batch.Execute;
 
 const
   PgsqlDriverName = 'blaise-sql-pgsql';
@@ -241,17 +242,26 @@ type
   { Driver session: one TPgsqlSession plus the codec/binding map.
     The batch shape cache (U2) is N-independent: values never enter its
     key, so rebound batches reuse the same shape entry. The UNNEST
-    rewrites (U3/U4/U6) execute through TryExecBatch; any decline
-    returns False and the core runs its ordered scalar fallback. }
+    rewrites (U3/U4/U6) execute through TryExecBatch, orchestrated by
+    Pgsql.Batch.Execute (U5 chunking/size/deadline policy); any decline
+    returns False and the core runs its ordered scalar fallback. The
+    last batch outcome (accepted path or stable decline) stays readable
+    for fixture path recording. Transaction control (G10 vocabulary over
+    the extended-query pump) issues real verbs: the caller's transaction
+    and command-set savepoint boundaries are preserved, never invented. }
   TPgsqlDriverSession = class(TSqlDriverSession)
   private
     FSession: TPgsqlSession;
     FDiscarded: Boolean;
     FShapeCache: TPgsqlShapeCache;
+    FLastBatch: TPgsqlBatchOutcome;
     function RunExec(const ASql: string;
       const AParamOids: array of Int;
       const AParams: array of TPgsqlExtendedParam; ADeadlineMs: Int64;
       out ATag: TPgsqlCommandResult): Boolean;
+    procedure RunControl(const ASql: string; ADeadlineMs: Int64;
+      const AOp: string);
+    procedure RequireIdleTx(const AOp: string);
   public
     constructor Create(ASession: TPgsqlSession);
     destructor Destroy; override;
@@ -282,6 +292,9 @@ type
     procedure Discard; override;
     function IsDiscarded: Boolean;
     function SessionGeneration: Int64;
+    { Last batch outcome for fixture path recording: accepted driver
+      path (with chunk count) or the stable decline reason. }
+    function LastBatch: TPgsqlBatchOutcome;
     property InnerSession: TPgsqlSession read FSession;
   end;
 
@@ -1135,6 +1148,10 @@ begin
   FSession := ASession;
   FDiscarded := False;
   FShapeCache := TPgsqlShapeCache.Create(PgsqlDefaultShapeCacheSize);
+  FLastBatch.Accepted := False;
+  FLastBatch.Chunks := 0;
+  FLastBatch.Entries := 0;
+  FLastBatch.Decline := 'NO_BATCH_YET';
 end;
 
 destructor TPgsqlDriverSession.Destroy;
@@ -1405,142 +1422,210 @@ begin
   Result := TPgsqlDriverCursor.Create(Cur);
 end;
 
-{ Optional batch hook (rewrite contract, cards U3/U4/U6). The core
-  dispatches only nonempty PrepareBatch queues here. Entries arrive
-  already bound with $n-rendered SQL (translation is positional by
-  then), so the shape is described from the rendered statement: native
-  marker ordinals index the binds array directly. One catalog probe
-  proves the target, then exactly one Parse+Bind per batch runs through
-  the session. Any decline returns False before anything batch-shaped
-  is sent and the core runs its ordered scalar fallback; post-send
-  failures raise with no fallback or replay. }
+{ Optional batch hook (rewrite contract, cards U3/U4/U6, orchestrated
+  by card U5: Pgsql.Batch.Execute). The core dispatches only nonempty
+  PrepareBatch queues here. Entries arrive already bound with $n-rendered
+  SQL (translation is positional by then), so the shape is described
+  from the rendered statement: native marker ordinals index the binds
+  array directly. Chunking/size/deadline policy, ordered per-entry
+  results and the accepted/decline outcome live in Pgsql.ExecBatch; any
+  decline returns False before anything batch-shaped is sent and the
+  core runs its ordered scalar fallback; post-send failures raise with
+  no fallback or replay. }
 function TPgsqlDriverSession.TryExecBatch(
   const AEntries: array of TSqlBoundCommand;
   const AOp: TSqlOperation;
   out AResults: TSqlCommandResults): Boolean;
 var
-  Shape: TPgsqlBatchShape;
-  Cat: TPgsqlTableCatalog;
   Deadline: Int64;
-  I: Int;
-  InsPlan: TPgsqlInsertPlan;
-  UpdPlan: TPgsqlUpdatePlan;
-  DelPlan: TPgsqlDeletePlan;
+  Policy: TPgsqlBatchPolicy;
+  Outcome: TPgsqlBatchOutcome;
 begin
   Result := False;
   AResults := nil;
   if FDiscarded then
     raise FailState('batch', 'PostgreSQL driver session is discarded',
       sdRetire);
-  if Length(AEntries) = 0 then
-    Exit;
-  I := 1;
-  while I < Length(AEntries) do
-  begin
-    if (AEntries[I].Sql <> AEntries[0].Sql) or
-      (AEntries[I].Pattern <> AEntries[0].Pattern) then
-      Exit;
-    I := I + 1;
-  end;
-  Shape := FShapeCache.Get(AEntries[0].Sql, ppColon,
-    PgsqlDefaultLexicalSettings());
-  if not Shape.Ok then
-    Exit;
   Deadline := OpDeadlineMs(AOp);
+  Policy := PgsqlDefaultBatchPolicy();
   try
-    Cat := PgsqlFetchTableCatalog(FSession, Shape.Schema, Shape.Table,
-      Shape.HasSchema, Deadline);
+    Result := PgsqlExecBatch(FSession, FShapeCache, AEntries, Policy,
+      Deadline, AResults, Outcome);
   except
-    on E: EFiberCancelled do
-      raise;
     on E: Exception do
-      Exit;
+      raise MapError(E, 'batch');
   end;
-  if not Cat.Found then
-    Exit;
-  case Shape.Kind of
-    bsInsert:
-      begin
-        if not PgsqlPlanBatchInsert(Shape, Cat, AEntries, InsPlan) then
-          Exit;
-        try
-          AResults := PgsqlRunBatchInsert(FSession, InsPlan,
-            Length(AEntries), Deadline);
-        except
-          on E: Exception do
-            raise MapError(E, 'batch');
-        end;
-        Result := True;
-      end;
-    bsUpdate:
-      begin
-        if not PgsqlPlanBatchUpdate(Shape, Cat, AEntries, UpdPlan) then
-          Exit;
-        try
-          AResults := PgsqlRunBatchUpdate(FSession, UpdPlan,
-            Length(AEntries), 0, Deadline);
-        except
-          on E: Exception do
-            raise MapError(E, 'batch');
-        end;
-        Result := True;
-      end;
-    bsDelete:
-      begin
-        if not PgsqlPlanBatchDelete(Shape, Cat, AEntries, DelPlan) then
-          Exit;
-        try
-          AResults := PgsqlRunBatchDelete(FSession, DelPlan,
-            Length(AEntries), 0, Deadline);
-        except
-          on E: Exception do
-            raise MapError(E, 'batch');
-        end;
-        Result := True;
-      end;
+  FLastBatch := Outcome;
+end;
+
+{ Map the portable core options onto the G10 BEGIN vocabulary. All
+  core isolation levels have a PostgreSQL spelling; the core has no
+  deferrable flag, so PgsqlBeginSql cannot reject. }
+function PgsqlTxBeginSql(const AOptions: TSqlTxOptions): string;
+var
+  Opts: TPgsqlTxOptions;
+begin
+  case AOptions.Isolation of
+    siReadCommitted:
+      Opts.Isolation := piReadCommitted;
+    siRepeatableRead:
+      Opts.Isolation := piRepeatableRead;
+    siSerializable:
+      Opts.Isolation := piSerializable
   else
-    Exit;
+    Opts.Isolation := piReadCommitted;
   end;
+  Opts.ReadOnly := AOptions.ReadOnly;
+  Opts.Deferrable := False;
+  Result := PgsqlBeginSql(Opts);
+end;
+
+{ One parameterless control statement over the extended-query pump (the
+  same path TPgNativeCommands.BeginTx uses). Control statements return
+  no rows: a row-bearing reply fails without touching the caller's
+  transaction state beyond what the server already did. }
+procedure TPgsqlDriverSession.RunControl(const ASql: string;
+  ADeadlineMs: Int64; const AOp: string);
+var
+  Cur: TPgsqlCursor;
+begin
+  if FDiscarded then
+    raise FailState(AOp, 'PostgreSQL driver session is discarded',
+      sdRetire);
+  try
+    Cur := TPgsqlCursor.Create(FSession, ASql, [], [], True,
+      ADeadlineMs);
+  except
+    on E: Exception do
+      raise MapError(E, AOp);
+  end;
+  try
+    try
+      if Cur.HasColumns() then
+      begin
+        Cur.Abort();
+        raise FailState(AOp,
+          'PostgreSQL: control statement returned rows', sdRetire);
+      end;
+      Cur.Finish();
+    except
+      on E: Exception do
+        raise MapError(E, AOp);
+    end;
+  finally
+    Cur.Free();
+  end;
+end;
+
+{ Fail when a new transaction cannot be opened now. An already-open or
+  already-failed transaction is caller error on a healthy session
+  (nothing is sent). }
+procedure TPgsqlDriverSession.RequireIdleTx(const AOp: string);
+begin
+  if FDiscarded then
+    raise FailState(AOp, 'PostgreSQL driver session is discarded',
+      sdRetire);
+  if FSession.ReadyStatus() <> rsIdle then
+    raise FailState(AOp,
+      'PostgreSQL: session is not idle at begin', sdUsable);
 end;
 
 procedure TPgsqlDriverSession.BeginTx(const AOptions: TSqlTxOptions;
   const AOp: TSqlOperation);
 begin
-  raise FailUnsupported('begin-tx',
-    'PostgreSQL: transactions arrive with card G10');
+  RequireIdleTx('begin-tx');
+  RunControl(PgsqlTxBeginSql(AOptions), OpDeadlineMs(AOp),
+    'begin-tx');
+  if FSession.ReadyStatus() <> rsInTransaction then
+    raise FailState('begin-tx',
+      'PostgreSQL: BEGIN did not open a transaction', sdRetire);
 end;
 
 procedure TPgsqlDriverSession.CreateSavepoint(const AName: string;
   const AOp: TSqlOperation);
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint',
+      'PostgreSQL driver session is discarded', sdRetire);
+  try
+    PgsqlValidateSavepointName(AName);
+  except
+    on E: Exception do
+      raise FailBind('savepoint',
+        'PostgreSQL: bad savepoint name (' + E.Message + ')');
+  end;
+  RunControl(PgsqlSavepointSql(AName), OpDeadlineMs(AOp), 'savepoint');
 end;
 
 procedure TPgsqlDriverSession.RollbackToSavepoint(const AName: string;
   const AOp: TSqlOperation);
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint',
+      'PostgreSQL driver session is discarded', sdRetire);
+  try
+    PgsqlValidateSavepointName(AName);
+  except
+    on E: Exception do
+      raise FailBind('savepoint',
+        'PostgreSQL: bad savepoint name (' + E.Message + ')');
+  end;
+  RunControl(PgsqlRollbackToSql(AName), OpDeadlineMs(AOp), 'savepoint');
 end;
 
 procedure TPgsqlDriverSession.ReleaseSavepoint(const AName: string;
   const AOp: TSqlOperation);
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint',
+      'PostgreSQL driver session is discarded', sdRetire);
+  try
+    PgsqlValidateSavepointName(AName);
+  except
+    on E: Exception do
+      raise FailBind('savepoint',
+        'PostgreSQL: bad savepoint name (' + E.Message + ')');
+  end;
+  RunControl(PgsqlReleaseSql(AName), OpDeadlineMs(AOp), 'savepoint');
 end;
 
+{ COMMIT verdicts follow the G10 rule: a server refusal aborted the
+  transaction (usable ESqlError, SQLSTATE preserved), a lost
+  acknowledgement is unknown (the write may have taken effect), and
+  cancellation propagates untouched. RunControl already mapped transport
+  and protocol loss to ESqlStateError: those become the unknown verdict
+  here, keeping the retire disposition. }
 procedure TPgsqlDriverSession.Commit(const AOp: TSqlOperation);
+var
+  Deadline: Int64;
 begin
-  raise FailUnsupported('commit',
-    'PostgreSQL: transactions arrive with card G10');
+  if FDiscarded then
+    raise FailState('commit', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlCommitSql(), Deadline, 'commit');
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: ESqlStateError do
+      raise ESqlUnknownOutcomeError.Create(
+        'PostgreSQL COMMIT acknowledgement lost (outcome unknown): ' +
+        E.Message, PgsqlDriverName, 'commit', E.SqlState, 0,
+        sdRetire);
+    on E: Exception do
+      raise;
+  end;
 end;
 
 procedure TPgsqlDriverSession.Rollback(const AOp: TSqlOperation);
 begin
-  raise FailUnsupported('rollback',
-    'PostgreSQL: transactions arrive with card G10');
+  if FDiscarded then
+    raise FailState('rollback',
+      'PostgreSQL driver session is discarded', sdRetire);
+  { Valid in any transaction state, including the failed (E) state this
+    recovers from; only a discarded session is rejected above. }
+  RunControl(PgsqlRollbackSql(), OpDeadlineMs(AOp), 'rollback');
 end;
 
 procedure TPgsqlDriverSession.ResetForReuse(const AOp: TSqlOperation);
@@ -1584,6 +1669,11 @@ end;
 function TPgsqlDriverSession.SessionGeneration: Int64;
 begin
   Result := FSession.Generation();
+end;
+
+function TPgsqlDriverSession.LastBatch: TPgsqlBatchOutcome;
+begin
+  Result := FLastBatch;
 end;
 
 { One column descriptor: logical kind from the OID, native type name,

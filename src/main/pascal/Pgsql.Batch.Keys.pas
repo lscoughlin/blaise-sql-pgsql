@@ -634,7 +634,12 @@ function BatchCatalogSql(AHasSchema: Boolean): string;
 begin
   Result :=
     'SELECT a.attname::text, a.atttypid::int4, a.attnotnull, ' +
-    '(a.attgenerated <> ''::"char''), ' +
+    { Four Blaise quotes produce the two SQL quotes of the empty-string
+      literal: the expression is (attgenerated <> ''::"char"). Two
+      quotes here would emit one SQL quote and compare against the text
+      literal '::"char', which is always true and declines every live
+      rewrite as GENERATED_COLUMN. }
+    '(a.attgenerated <> ''''::"char"), ' +
     'EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k ' +
     'JOIN pg_catalog.pg_index i ON i.indexrelid = k.conindid ' +
     'WHERE k.conrelid = c.oid AND k.contype IN (''p'', ''u'') ' +
