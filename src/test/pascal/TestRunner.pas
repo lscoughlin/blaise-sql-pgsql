@@ -32,7 +32,9 @@ uses
   Pgsql.Test.CodecsRich,
   Pgsql.Test.Startup,
   Pgsql.Test.Extended,
-  Pgsql.Test.Session;
+  Pgsql.Test.Session,
+  Pgsql.Test.Transactions,
+  Pgsql.Test.Cancel;
 
 begin
   Halt(RunAll());
