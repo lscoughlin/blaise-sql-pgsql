@@ -19,6 +19,7 @@
   G12 Pgsql.Test.Copy
   U1  Pgsql.Test.CodecsArrays  binary array codec incl. PG18 goldens
   U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
+  U3/U4/U6 Pgsql.Test.BatchWrite  UNNEST INSERT/UPDATE/DELETE rewrites
 
   Add the unit name to uses as its card lands; suites self-register. }
 
@@ -36,6 +37,7 @@ uses
   Pgsql.Test.CodecsRich,
   Pgsql.Test.CodecsArrays,
   Pgsql.Test.BatchShape,
+  Pgsql.Test.BatchWrite,
   Pgsql.Test.Startup,
   Pgsql.Test.Extended,
   Pgsql.Test.Session,
