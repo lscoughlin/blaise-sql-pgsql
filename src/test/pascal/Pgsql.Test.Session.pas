@@ -1267,11 +1267,9 @@ type
     FOwner: TSqlOwner;
   public
     constructor Create(AGuard: TSqlLeaseGuard; AOwner: TSqlOwner);
-    { Full overload-group override (see Sql.Pgsql): each member spells
-      `overload` for the vtable slot match; all raise. }
-    function CreateCommandSet: TSqlCommandSet; overload; override;
-    function CreateCommandSet(const ASavepointName: string): TSqlCommandSet;
-      overload; override;
+    { Single-member overload-group override (see Sql.Pgsql): only the
+      full form can be overridden from another unit; the shorter forms
+      stay abstract. }
     function CreateCommandSet(const ASavepointName: string;
       const AOp: TSqlOperation): TSqlCommandSet; overload; override;
     function Prepare(const ASql: string): TSqlStatement; override;
@@ -1296,19 +1294,6 @@ begin
   inherited Create();
   FGuard := AGuard;
   FOwner := AOwner;
-end;
-
-function TFakeTx.CreateCommandSet: TSqlCommandSet;
-begin
-  raise ESqlNotImplemented.Create('fake', 'blaise-sql', 'fake', '', 0,
-    sdUsable);
-end;
-
-function TFakeTx.CreateCommandSet(
-  const ASavepointName: string): TSqlCommandSet;
-begin
-  raise ESqlNotImplemented.Create('fake', 'blaise-sql', 'fake', '', 0,
-    sdUsable);
 end;
 
 function TFakeTx.CreateCommandSet(const ASavepointName: string;
