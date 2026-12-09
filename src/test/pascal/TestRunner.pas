@@ -27,7 +27,10 @@ uses
   Pgsql.Test.Wire,
   Pgsql.Test.Transport,
   Pgsql.Test.Auth,
-  Pgsql.Test.Placeholders;
+  Pgsql.Test.Placeholders,
+  Pgsql.Test.CodecsScalar,
+  Pgsql.Test.CodecsRich,
+  Pgsql.Test.Startup;
 
 begin
   Halt(RunAll());

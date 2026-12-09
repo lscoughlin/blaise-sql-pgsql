@@ -1,12 +1,14 @@
-{ PostgreSQL wire driver — public connector facade (card G0 scaffold).
-  This unit is deliberately separated from Pgsql.Proto.* so frame, transport
-  and codec tests run before K0 (blaise-sql core contracts) merges. It owns
-  the driver's public entry points and nothing else:
+{ PostgreSQL wire driver — public connector facade (card G0 scaffold,
+  G7 session wiring).
 
-  - G7 wires Connect/startup/auth onto these parameters.
-  - G9 adds the session/cursor and the Sql.Pgsql integration. Until then
-    Connect raises EPgsqlError so no caller mistakes the scaffold for a
-    working driver.
+  This unit is deliberately separated from Pgsql.Proto.* so frame,
+  transport and codec tests run before K0 (blaise-sql core contracts)
+  merges. It owns the driver's public entry points and nothing else:
+
+  - G7 wires Connect/startup/auth onto these parameters through
+    TPgsqlConnection (single active session per connector until pooling
+    in P1 owns multiplexing).
+  - G9 adds the session/cursor and the Sql.Pgsql integration.
   - The K0 join check (compile this facade against the merged core) runs at
     the first core/driver join; the facade imports no Sql.* unit until K0
     freezes those names. }
@@ -16,26 +18,27 @@ unit Pgsql.Connector;
 interface
 
 uses
-  SysUtils, Pgsql.Proto.IO, Pgsql.Proto.Startup;
+  SysUtils, Pgsql.Proto.IO, Pgsql.Proto.Startup, Pgsql.Connection;
 
 const
   PgsqlDriverName = 'blaise-sql-pgsql';
   PgsqlDriverVersion = '0.1.0-SNAPSHOT';
 
 type
-  { Driver entry point. Owns its connection parameters; owns the session
-    once G7 lands (single active session per connector until pooling in P1
-    owns multiplexing). }
+  { Driver entry point. Owns its connection parameters and the single
+    session once G7 lands (single active session per connector until
+    pooling in P1 owns multiplexing). }
   TPgsqlConnector = class
   private
     FParams: TPgsqlConnectionParams;
-    FConnected: Boolean;
+    FConn: TPgsqlConnection;
     function GetConnected: Boolean;
   public
     constructor Create(const AParams: TPgsqlConnectionParams);
     destructor Destroy; override;
-    { Open the session (G7: TCP/TLS + startup + auth + ReadyForQuery).
-      G0 always raises — connecting is not scaffolded. }
+    { Open the session: TCP/TLS + startup + auth + ReadyForQuery. Raises
+      EPgsqlConnectionError on bad parameters or double connect;
+      transport/auth/server errors propagate typed. }
     procedure Connect;
     { Tear down the session; idempotent, safe when never connected. }
     procedure Disconnect;
@@ -49,7 +52,7 @@ constructor TPgsqlConnector.Create(const AParams: TPgsqlConnectionParams);
 begin
   inherited Create();
   FParams := AParams;
-  FConnected := False;
+  FConn := nil;
 end;
 
 destructor TPgsqlConnector.Destroy;
@@ -59,18 +62,37 @@ begin
 end;
 
 procedure TPgsqlConnector.Connect;
+var
+  C: TPgsqlConnection;
 begin
-  raise EPgsqlError.Create('TPgsqlConnector.Connect not implemented (card G7)');
+  if FConn <> nil then
+    raise EPgsqlConnectionError.Create(
+      'TPgsqlConnector.Connect: already connected');
+  C := TPgsqlConnection.Create(FParams, nil);
+  try
+    C.Connect();
+  except
+    on E: Exception do
+    begin
+      C.Free();
+      raise;
+    end;
+  end;
+  FConn := C;
 end;
 
 procedure TPgsqlConnector.Disconnect;
 begin
-  FConnected := False;
+  if FConn <> nil then
+  begin
+    FConn.Free();
+    FConn := nil;
+  end;
 end;
 
 function TPgsqlConnector.GetConnected: Boolean;
 begin
-  Result := FConnected;
+  Result := (FConn <> nil) and FConn.IsOpen();
 end;
 
 end.

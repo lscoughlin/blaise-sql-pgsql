@@ -21,6 +21,8 @@ uses
   Pgsql.Proto.Startup,
   Pgsql.Proto.Oids,
   Pgsql.Proto.Results,
+  Pgsql.Transport,
+  Pgsql.Connection,
   Pgsql.Connector,
   Pgsql.Test.Harness;
 
@@ -444,18 +446,36 @@ var
   C: TPgsqlConnector;
   P: TPgsqlConnectionParams;
 begin
+  { G7 wires Connect through TPgsqlConnection: parameter validation is
+    deterministic (no I/O), dial failures surface typed transport errors.
+    Port 1 on loopback is refused exactly like the G2 dial tests use. }
   P := PgsqlDefaultParams('postgres', 'postgres');
   AssertEquals('default port', PgsqlDefaultPort, P.Port);
+  P.Host := '';
   C := TPgsqlConnector.Create(P);
   try
     AssertEquals('starts disconnected', False, C.Connected);
-    AssertRaises('connect raises', 'EPgsqlError',
+    AssertRaises('empty host raises', 'EPgsqlConnectionError',
       procedure
       begin
         C.Connect();
       end);
+    AssertEquals('still disconnected', False, C.Connected);
     C.Disconnect();
     AssertEquals('disconnect idempotent', False, C.Connected);
+  finally
+    C.Free();
+  end;
+  P := PgsqlDefaultParams('postgres', 'postgres');
+  P.Host := '127.0.0.1';
+  P.Port := 1;
+  C := TPgsqlConnector.Create(P);
+  try
+    AssertRaises('refused raises', 'EPgsqlTransportError',
+      procedure
+      begin
+        C.Connect();
+      end);
   finally
     C.Free();
   end;
