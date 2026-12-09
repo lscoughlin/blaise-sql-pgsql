@@ -42,7 +42,8 @@ uses
   Pgsql.Test.Extended,
   Pgsql.Test.Session,
   Pgsql.Test.Transactions,
-  Pgsql.Test.Cancel;
+  Pgsql.Test.Cancel,
+  Pgsql.Test.Copy;
 
 begin
   Halt(RunAll());
