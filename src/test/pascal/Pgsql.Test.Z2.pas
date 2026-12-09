@@ -710,7 +710,7 @@ var
   Cmds: TSqlCommandSet;
   Res: TSqlCommandResults;
 begin
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   try
@@ -785,7 +785,7 @@ var
   Res: TSqlCommandResults;
   Raised: Boolean;
 begin
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   try
@@ -852,7 +852,7 @@ var
   Raised: Boolean;
   St: string;
 begin
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   Opts := SqlDefaultPoolOptions();
@@ -919,7 +919,7 @@ begin
     facade. External cancel sources (pg_cancel_backend, CancelRequest)
     ride the same drain-to-ReadyForQuery path; the scripted cancel
     peer and the core waiter tests pin those deterministically. }
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   try
@@ -985,7 +985,7 @@ begin
     accounting stays exact and the pool remains usable. True waiter
     cancellation (parked fibre release) is pinned by the core P1
     suite; this proves the same accounting live. }
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   Opts := SqlDefaultPoolOptions();
@@ -1035,7 +1035,7 @@ var
   R: TSqlRow;
   One: Int64;
 begin
-  if not Z2NeedLive() then
+  if not NeedLive() then
     Exit;
   Connector := LiveConnector();
   Opts := SqlDefaultPoolOptions();
