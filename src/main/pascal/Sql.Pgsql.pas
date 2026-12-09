@@ -274,13 +274,15 @@ type
       tracker. }
     procedure SyncTracker;
     { Run one simple-protocol control statement over the live session
-      to ReadyForQuery and return its outcome. Server refusals are
-      synced (never guessed) and propagate as EPgsqlServerError;
-      transport loss, timeouts and framing violations invalidate the
-      session; EFiberCancelled propagates with the session already
-      retired. }
-    function RunControl(const ASql, AWhat, AWantTag: string;
-      ADeadlineMs: Int64): TPgsqlTxOutcome;
+      to ReadyForQuery. Server refusals are synced (never guessed) and
+      propagate as EPgsqlServerError; transport loss, timeouts and
+      framing violations invalidate the session; EFiberCancelled
+      propagates with the session already retired. ASent is True once
+      the control bytes left, so the caller can tell a pre-send expiry
+      (nothing transmitted, session usable) from a lost
+      acknowledgement. }
+    procedure RunControl(const ASql, AWhat, AWantTag: string;
+      ADeadlineMs: Int64; out ASent: Boolean);
     function MapCommitError(E: Exception): Exception;
   public
     constructor Create(ASession: TPgsqlSession);
