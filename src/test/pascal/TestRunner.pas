@@ -9,6 +9,8 @@
   G4  Pgsql.Test.Placeholders (Haiku)
   G5  Pgsql.Test.CodecsScalar (Haiku)
   G6  Pgsql.Test.CodecsRich
+  U1  Pgsql.Test.CodecsArrays  binary ArrayType codec
+  U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
   G7  Pgsql.Test.Startup   live + scripted transcripts
   G8  Pgsql.Test.Extended  prepare/bind/execute pump
   G9  Pgsql.Test.Session   cursor/result lifetime over live PG
@@ -30,6 +32,8 @@ uses
   Pgsql.Test.Placeholders,
   Pgsql.Test.CodecsScalar,
   Pgsql.Test.CodecsRich,
+  Pgsql.Test.CodecsArrays,
+  Pgsql.Test.BatchShape,
   Pgsql.Test.Startup;
 
 begin
