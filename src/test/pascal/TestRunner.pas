@@ -14,6 +14,7 @@
   G7  Pgsql.Test.Startup   live + scripted transcripts
   G8  Pgsql.Test.Extended  prepare/bind/execute pump
   G9  Pgsql.Test.Session   cursor/result lifetime over live PG
+  Z1  Pgsql.Test.Basic     first live consumer: Sql.Client + pool
   G10 Pgsql.Test.Transactions
   G11 Pgsql.Test.Cancel
   G12 Pgsql.Test.Copy
@@ -27,6 +28,7 @@ program TestRunner;
 uses
   blaise.testing,
   blaise.testing.runner.text,
+  Pgsql.Test.Basic,
   Pgsql.Test.G0,
   Pgsql.Test.Wire,
   Pgsql.Test.Transport,

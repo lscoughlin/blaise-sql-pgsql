@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>z1-basic-consumer</name>
+  <version>1.0.0</version>
+  <description>Z1 clean consumer: first live slice through the public Sql.Client surface over the native PostgreSQL connector (direct + pool + native handle). Prints deterministic Z1 lines; the integration harness diffs them against independent psql output.</description>
+
+  <build>
+    <mainSource>z1consumer.pas</mainSource>
+    <executableName>z1consumer</executableName>
+  </build>
+
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <name>blaise-sql-pgsql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
+</project>
