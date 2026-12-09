@@ -128,7 +128,7 @@ begin
 end;
 
 { Acknowledged commit is observer-visible; confirmed rollback is not. }
-procedure CommitRollbackProbe(DB: TSqlConnection);
+procedure CommitRollbackProbe(DB, Obs: TSqlConnection);
 var
   Tx: TSqlTransaction;
 begin
@@ -140,8 +140,8 @@ begin
   finally
     Tx.Free();
   end;
-  WriteLn('Z2 tx committed_visible=' + IntToStr(ProbeCount(DB)));
-  if ProbeCount(DB) <> 1 then
+  WriteLn('Z2 tx committed_visible=' + IntToStr(ProbeCount(Obs)));
+  if ProbeCount(Obs) <> 1 then
     Fail('committed visible');
   Tx := DB.BeginTransaction(SqlDefaultTxOptions(), SqlNoDeadline());
   try
@@ -150,13 +150,13 @@ begin
   finally
     Tx.Free();
   end;
-  WriteLn('Z2 tx rolledback_invisible=' + IntToStr(ProbeCount(DB)));
-  if ProbeCount(DB) <> 1 then
+  WriteLn('Z2 tx rolledback_invisible=' + IntToStr(ProbeCount(Obs)));
+  if ProbeCount(Obs) <> 1 then
     Fail('rolled back invisible');
 end;
 
 { Joined caller-transaction set: the caller owns the commit. }
-procedure JoinedProbe(DB: TSqlConnection);
+procedure JoinedProbe(DB, Obs: TSqlConnection);
 var
   Tx: TSqlTransaction;
   Stmt: TSqlStatement;
@@ -179,7 +179,7 @@ begin
         Outcome := 'scoCallerOwned'
       else
         Outcome := 'other';
-      if ProbeCount(DB) <> 1 then
+      if ProbeCount(Obs) <> 1 then
         Fail('uncommitted invisible');
       Tx.Commit(SqlNoDeadline());
     finally
@@ -189,13 +189,13 @@ begin
     Tx.Free();
   end;
   WriteLn('Z2 tx joined_outcome=' + Outcome +
-    ' caller_visible=' + IntToStr(ProbeCount(DB)));
-  if (Outcome <> 'scoCallerOwned') or (ProbeCount(DB) <> 2) then
+    ' caller_visible=' + IntToStr(ProbeCount(Obs)));
+  if (Outcome <> 'scoCallerOwned') or (ProbeCount(Obs) <> 2) then
     Fail('joined commit');
 end;
 
 { Savepoint pattern: A and C survive, D and B disappear. }
-procedure SavepointProbe(DB: TSqlConnection);
+procedure SavepointProbe(DB, Obs: TSqlConnection);
 var
   Tx: TSqlTransaction;
   StmtB: TSqlStatement;
@@ -238,7 +238,7 @@ begin
   finally
     Tx.Free();
   end;
-  Ids := ProbeIds(DB);
+  Ids := ProbeIds(Obs);
   WriteLn('Z2 tx savepoint_ids=' + Ids);
   if Ids <> '1,3' then
     Fail('savepoint survivors');
@@ -246,18 +246,20 @@ end;
 
 var
   Connector: TPgsqlDriverConnector;
-  DB: TSqlConnection;
+  DB, Obs: TSqlConnection;
 
 begin
   GFailed := 0;
   Connector := TPgsqlDriverConnector.Create(ConnParams(), nil);
   try
     DB := SqlConnect(Connector, SqlNoDeadline());
+    Obs := SqlConnect(Connector, SqlNoDeadline());
     try
-      CommitRollbackProbe(DB);
-      JoinedProbe(DB);
-      SavepointProbe(DB);
+      CommitRollbackProbe(DB, Obs);
+      JoinedProbe(DB, Obs);
+      SavepointProbe(DB, Obs);
     finally
+      Obs.Free();
       DB.Free();
     end;
   finally
