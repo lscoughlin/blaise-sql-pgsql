@@ -26,7 +26,8 @@ uses
   Pgsql.Test.G0,
   Pgsql.Test.Wire,
   Pgsql.Test.Transport,
-  Pgsql.Test.Auth;
+  Pgsql.Test.Auth,
+  Pgsql.Test.Placeholders;
 
 begin
   Halt(RunAll());
