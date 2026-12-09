@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>z3-batches-consumer</name>
+  <version>1.0.0</version>
+  <description>Z3 clean consumer: final acceptance through the public entry points — commit/rollback visibility, a multi-statement named set whose batch entry fails on a foreign key (recovery at the named savepoint, caller commits A + C), and a guarded COPY round trip. Prints deterministic Z3 lines; the integration harness diffs them against static expected output and verifies the server state independently with psql.</description>
+
+  <build>
+    <mainSource>z3batches.pas</mainSource>
+    <executableName>z3batches</executableName>
+  </build>
+
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <name>blaise-sql-pgsql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
+</project>

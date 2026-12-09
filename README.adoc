@@ -1,70 +1,171 @@
-= blaise-sql-pgsql (card G0 scaffold)
+= blaise-sql-pgsql
 :toc:
 
-Native Blaise PostgreSQL frontend (protocol 3.0, binary extended-query path).
-Card G0 delivers the library manifest, fixture harness and frozen internal
-signatures; value codecs, transport security, auth and the session pump land
-in G1–G12.
-
-== Layout
-
-[source]
-----
-project.xml                  PasBuild library manifest (blaise backend)
-src/main/pascal/             production units (G0 freezes these shapes)
-  Pgsql.Proto.IO.pas         big-endian reader/writer, incremental feed
-  Pgsql.Proto.Messages.pas   owned messages vs bounded views, frame takes
-  Pgsql.Proto.Transport.pas  IPgsqlTransport, IPgsqlClock, deadline helpers
-  Pgsql.Proto.Startup.pas    TLS/auth modes, startup state, connect params
-  Pgsql.Proto.Oids.pas       type OIDs, format, codec registry contract
-  Pgsql.Proto.Results.pas    RowDescription/cells/tags/notices decoders
-  Pgsql.Proto.Wire.pas       frames, builders, chunked fields, max sizes
-  Pgsql.Connector.pas        public facade (single session until P1)
-  Pgsql.Connection.pas       G7 session ownership (dial/TLS/startup/op lock)
-  Pgsql.Startup.pas          G7 startup pump over an open transport
-  Pgsql.Transport.pas        G2 TCP transport with caller deadlines
-  Pgsql.Transport.Tls.pas    G2 same-socket TLS upgrade
-  Pgsql.Auth.pas             G3 SCRAM-SHA-256 (SASLprep fail-closed)
-  Pgsql.Placeholders.pas     G4 named translation, native $n, classification
-  Pgsql.Codecs.Scalar.pas    G5 binary scalar codecs
-  Pgsql.Codecs.Rich.pas      G6 numerics, temporal, JSON/XML codecs
-  Pgsql.Extended.pas         G8 extended pump (Feed/Step/Done + prepare cache)
-  Pgsql.Session.pas          G9 physical session (cache, op lock, cancel)
-  Pgsql.Cursor.pas           G9 streaming cursor (one reader, spool, abandon)
-  Sql.Pgsql.pas              G9 Sql.* join (connector, session, native cmds)
-src/test/pascal/
-  TestRunner.pas             registered suites + per-card anchors
-  Pgsql.Test.Harness.pas     scripted transport + fake clock
-  Pgsql.Test.G0.pas          G0 suite: goldens + one-byte replay
-  Pgsql.Test.Session.pas     G9 suite: scripted + live (BLAISE_PGSQL_LIVE=1)
-src/test/resources/          hand-checked backend byte fixtures
-----
+Native Blaise PostgreSQL frontend (protocol 3.0, binary extended-query
+path) over the public `blaise-sql` core contracts: sessions, pooled
+leases, prepared statements, queued batches, command sets with
+savepoints, and one guarded COPY extension.
 
 == Build and test
 
-The toolchain owner pins the compiler; G0 was built against Blaise
-v0.17.0-SNAPSHOT (local) and v0.16.2/v0.17.0-SNAPSHOT (build host).
-Minimum compiler version is 0.16.0.
+The toolchain owner pins the compiler. The current gate uses Blaise
+v0.17.0-SNAPSHOT with PasBuild 1.11.1 and `--no-incremental`; the
+minimum compiler version is 0.16.0. The core must be installed first
+from `sql/integration` at the pinned revision (see below).
 
 [source,sh]
 ----
-PB=pasbuild BLAISE=blaise
+# In the core checkout, then here:
+"$PB" install --compiler "$BLAISE"
 "$PB" compile -p release --compiler "$BLAISE"
 "$PB" test --compiler "$BLAISE"
 ----
 
-== Status
+Use `--no-incremental` for gate evidence, both profiles (`-p debug`
+and `-p release`). Keep `target/`, fixtures, database clusters,
+credentials and package caches local to the job directory; concurrent
+install gates either use isolated build environments or run
+serialized.
 
-* G9: single-session driver over public `Sql.*` contracts. `SqlConnect`
-  (core direct route) and `PgConnect` (driver checkout with working
-  native capability) serve one-shot Exec/Query; `PgNativeCommands`
-  serves unchanged positional SQL plus explicit native transactions on
-  the same session. Prepared statements wait on cross-unit
-  overload-group inheritance (compiler limitation); transactions,
-  pooling and command sets arrive with G10/P1/C1.
-* Core join: `Sql.Pgsql` declares a versioned dependency on
-  `blaise-sql` (`project.xml`); the installed core must be
-  `sql/integration` at the pinned revision before building.
-* Live gate: `BLAISE_PGSQL_LIVE=1` with `BLAISE_PGSQL_HOST/PORT/USER/`
-  `PASSWORD/DB` (defaults `127.0.0.1:55432`, `postgres`) runs the
-  acceptance row against PostgreSQL 18.
+== Integration
+
+`tests/integration/run_tests.sh` is the stable entry point. It brings
+up an isolated PostgreSQL server per run (temporary cluster, private
+socket directory, free loopback TCP port), loads the SCRAM + TLS lane,
+applies fixture migrations and runs psql reference checks with
+`ON_ERROR_STOP`, then the live lanes. An explicitly dedicated test DSN
+is accepted as an alternative (`PG_TEST_DSN` plus a docker-psql style
+`PSQL` wrapper and a preset `BLAISE_PGSQL_*` live environment); the
+target must already enforce the SCRAM + TLS lane.
+
+[source,sh]
+----
+PB="$PB" BLAISE="$BLAISE" PG_BINDIR="$(pg_config --bindir)" \
+  bash tests/integration/run_tests.sh
+----
+
+Lane flags: `SKIP_UNIT=1`, `SKIP_BASIC=1`, `SKIP_BATCH=1`, `SKIP_Z2=1`,
+`SKIP_Z3=1`. `PB_TEST_ARGS` carries extra pasbuild flags (for example
+`--no-incremental`). `KEEP_WORK=1` retains the cluster directory on
+failure; logs survive under `target/integration`.
+
+The lanes run the full matrix on one server:
+
+* Z1 basic: live `TBasicTests,TSessionTests,TStartupTests` suites plus
+  the `tests/integration/basic` clean consumer diffed against
+  independent psql output.
+* U5 batch: live `TBatchExecuteTests,TBatchWriteTests` suites (binary
+  UNNEST rewrites, chunked ordinals, later-chunk failures, named-set
+  foreign-key recovery, scalar equivalence, benchmark comparison).
+* Z2 transactions/concurrency: live `TZ2Tests` plus the
+  `tests/integration/transactions` and `tests/integration/concurrency`
+  clean consumers with psql observer checks.
+* Z3 final acceptance: live `TZ3Tests,TCopyTests`, the
+  `tests/integration/batches` clean consumer (static expected output
+  plus psql observer checks) and the `tests/bench` consumer (versions
+  plus measured timings; tokens required, values vary).
+
+`tests/integration/fixtures/002_arrays.sql` stays a standalone psql
+reference by decision (recorded in `run_tests.sh`): it pins the
+server/catalog assumptions the codec and shape units share, while the
+binary wire itself is covered through the driver by the live suites.
+
+== Public usage
+
+[source,blaise]
+----
+Connector := TPgsqlDriverConnector.Create(Params, nil);
+DB := SqlConnect(Connector, SqlNoDeadline());
+Stmt := DB.Prepare(
+  'SELECT id FROM orders WHERE id = ANY(:ids::bigint[])');
+SetLength(Ids, 3);
+Ids[0] := 1; Ids[1] := 2; Ids[2] := 3;
+Stmt.Bind(0, Ids);
+Rows := Stmt.Query(SqlNoDeadline());
+Tx := DB.BeginTransaction(SqlDefaultTxOptions(), SqlNoDeadline());
+Batch := Tx.PrepareBatch(
+  'UPDATE orders SET total = :total WHERE id = :id');
+Batch.Bind('total', SqlDecimal(...)); Batch.Bind('id', SqlInt64(...));
+Batch.AddBatch();
+Results := Batch.Exec();
+Native := PgNativeCommands(Conn);
+Copy := Native.BeginCopyIn('COPY orders (id, total) FROM STDIN',
+  SqlNoDeadline());
+----
+
+`TSqlCommands.Prepare` rebinds and re-executes an ordinary statement;
+`PrepareBatch` queues immutable snapshots with `AddBatch` and returns
+one result per input in order from `Batch.Exec()`. `CreateCommandSet`
+optionally takes a savepoint name: a named set recovers to its
+savepoint when an entry fails and the caller transaction stays usable.
+`PgNativeCommands` runs unchanged positional SQL and the COPY writer on
+the same session; a handle retained past its owner's close raises
+instead of touching the wire.
+
+== Supported PostgreSQL types
+
+Through the normal entry points, binary both ways unless noted:
+
+* Scalars: `bool`, `int2/int4/int8` (range-checked), `uint64` (via
+  `numeric`), `float4/float8`, `text/varchar/char`, `bytea`, `uuid`.
+* Rich: exact `numeric`, `date` (incl. infinity), `time`,
+  `timestamp(6)`, `timestamptz(6)` (civil instants identical across
+  session time zones), fixed `interval`, `json/jsonb`, `xml`.
+* Arrays: one-dimensional reads plus full binary element/OID/bounds
+  round trips for `int8[]`, `uuid[]`, `numeric[]`, `text[]` (commas,
+  quotes, Unicode, literal `NULL`), `bool[]`, `float[]`, `int2/int4[]`;
+  empty is distinct from SQL NULL; NULL elements, non-1 lower bounds
+  and multidimensional payloads round-trip; ragged arrays and unknown
+  element conversions raise before the wire.
+* Unknown OIDs are preserved as opaque payloads and raise on
+  conversion instead of guessing.
+
+== Protocol, auth and session modes
+
+* Wire: PostgreSQL 3.0, extended query protocol, binary `Bind`
+  format 1 with array OIDs, fragmented reads, `ReadyForQuery`
+  discipline, bounded spooling with cleanup after the last release.
+* Auth: SCRAM-SHA-256 with SASLprep (fail-closed); `smPrefer`
+  upgrades to TLS when offered, `smRequire` demands it, `smDisable`
+  stays plaintext (scripted peers and the G10/G11 cancel suites only).
+* Sessions: direct, caller transactions, and size-one-or-more pools
+  with `DISCARD ALL` reset on return; a one-slot pool never lends a
+  session a late cancel or unread result can still affect.
+
+== Command-set eligibility and rewrite fallbacks
+
+Eligible batches run one binary-array `Execute` per chunk; everything
+else keeps scalar executions with identical per-entry results:
+
+* `INSERT` with an explicit target-column list and a single all-
+  parameter `VALUES` tuple renders `INSERT ... SELECT FROM
+  unnest(...)`.
+* `UPDATE` with all-parameter `SET` assignments and one equality on a
+  proved non-null immutable unique key renders `UPDATE ... FROM
+  unnest(...) WITH ORDINALITY`, matched slots set to 1.
+* `DELETE` with one equality on a proved non-null immutable unique key
+  renders `DELETE ... USING unnest(...) WITH ORDINALITY`.
+* Declined before any wire submission (scalar path instead): CTEs,
+  multiple commands, `ON CONFLICT`, caller-supplied `RETURNING`,
+  `DEFAULT`/expressions, `UPDATE FROM`, `DELETE USING`, missing
+  `WHERE`, disjunctions, nullable/unproved keys, tenant predicates
+  that would change the shape, duplicate batch keys (ordered scalar
+  fallback preserving the later value), oversize streamed
+  text/bytea parameters, and unsupported array operators (never
+  silently re-expressed).
+* COPY is a separate guarded extension: one parameter-free
+  `COPY ... FROM STDIN` statement, text or binary, streamed
+  `WriteChunk` frames, `Finish` reporting the `COPY n` count,
+  `AbortCopy` settling with `CopyFail`. `COPY TO` and file/program
+  COPY are rejected.
+
+== Status and gaps
+
+* This release freezes the PostgreSQL-tested application API. The
+  driver-author session and cursor contracts stay provisional pending
+  a second real driver; future Firebird, MySQL and SQL Server drivers
+  reuse the same core contracts and fixture matrix.
+* Exercise at least one other supported native target for ABI-sensitive
+  wire, endianness and separately compiled class/capability calls
+  before claiming that target. Record OS, CPU and Blaise backend with
+  every benchmark.

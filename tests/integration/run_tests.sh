@@ -24,6 +24,8 @@
 #   SKIP_BASIC=1      skip the Z1 live basic lane (consumer + live units).
 #   SKIP_BATCH=1      skip the U5 live batch lane (batch Execute suites).
 #   SKIP_Z2=1         skip the Z2 live transactions/concurrency lane.
+#   SKIP_Z3=1         skip the Z3 final-acceptance lane (named-set/batch
+#                     recovery suites + COPY combine + clean consumers).
 #   BLAISE_SQL_SRC    blaise-sql checkout for the install lane
 #                     (default: <driver>/../blaise-sql).
 #   PB_TEST_ARGS      extra args for the live pasbuild test invocation
@@ -33,9 +35,12 @@
 #
 # Exit status: 0 when the unit gate, bring-up, every reference check,
 # the Z1 live basic lane (live-gated Blaise suites + clean consumer
-# diffed against psql), the U5 live batch lane and the Z2
+# diffed against psql), the U5 live batch lane, the Z2
 # transactions/concurrency lane (live TZ2Tests suite + clean consumers
-# + psql observer checks) all pass.
+# + psql observer checks) and the Z3 final-acceptance lane (live
+# TZ3Tests + TCopyTests suites, the batches clean consumer diffed
+# against static expected output with psql observer checks, and the
+# bench consumer token checks) all pass.
 
 set -eu
 
@@ -125,7 +130,8 @@ else
   # The unit gate is always the no-live gate: a caller-exported
   # BLAISE_PGSQL_LIVE must not switch it to the live suites (those run
   # in the basic lane, scoped to the TLS-capable suites).
-  (cd "$PROJECT_ROOT" && env -u BLAISE_PGSQL_LIVE "$PB" test --compiler "$BLAISE") >"$UNITLOG" 2>&1 \
+  # shellcheck disable=SC2086
+  (cd "$PROJECT_ROOT" && env -u BLAISE_PGSQL_LIVE "$PB" test --compiler "$BLAISE" ${PB_TEST_ARGS:-}) >"$UNITLOG" 2>&1 \
     || { tail -30 "$UNITLOG" | tee -a "$RUNLOG"; fail "unit gate failed (see $UNITLOG)"; }
   log "unit gate : PASS"
   UNIT_STATE="PASS"
@@ -234,10 +240,15 @@ log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_b
 export PGSSLMODE=verify-full
 # Fixtures stream over stdin (not -f) so a caller-supplied PSQL that
 # runs elsewhere (e.g. docker exec) can still read them.
-# 002_arrays.sql stays a standalone psql reference (no Blaise test reads
-# its tables); 003_batch.sql is applied because the U5 live suites write
-# its batch_exec_* tables, and 004_z2.sql because the Z2 lane writes
-# its z2_probe table.
+# Z3 decision: 002_arrays.sql stays a standalone psql reference (no
+# Blaise test reads its tables). It pins the server/catalog assumptions
+# the codec and shape units share (array OIDs, 1-based subscripts,
+# non-1 bounds); the binary wire itself is covered by the live batch
+# suites, which assert the same facts through the driver (probe-truth
+# catalog flags, golden Bind payloads). 003_batch.sql is applied
+# because the U5 live suites write its batch_exec_* tables (reused by
+# the Z3 lane), and 004_z2.sql because the Z2 lane writes its z2_probe
+# table.
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/001_base.sql" >>"$RUNLOG" 2>&1 \
   || fail "fixture migration failed"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/002_arrays.sql" >>"$RUNLOG" 2>&1 \
@@ -500,6 +511,104 @@ else
   fi
 fi
 
+# --- Z3 final-acceptance lane ------------------------------------------------
+# Live-gated Blaise suites: Pgsql.Test.Z3 (a multi-statement NAMED
+# command set whose batched entry fails and recovers at its named
+# savepoint while the caller commits) plus Pgsql.Test.Copy (the G12
+# guarded COPY combine: two-chunk commit runs on this same lane).
+# The batches clean consumer replays the headline through the public
+# entry points and is diffed against static expected output with
+# independent psql observer checks; the bench consumer prints
+# versions and measured timings (tokens required, values vary).
+Z3_STATE="SKIPPED"
+Z3CONSUMER_STATE="SKIPPED"
+BENCH_STATE="SKIPPED"
+if [ "${SKIP_Z3:-0}" = 1 ]; then
+  log "z3 lane     : SKIPPED (SKIP_Z3=1)"
+elif [ "${SKIP_BASIC:-0}" = 1 ]; then
+  log "z3 lane     : SKIPPED (SKIP_BASIC=1 holds the live env too)"
+else
+  [ -n "${PB:-}" ] || fail "PB (pasbuild) not set"
+  [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
+  [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+    || fail "z3 lane needs the live environment (see live env above)"
+  log "z3 lane     : live Blaise suites TZ3Tests,TCopyTests (BLAISE_PGSQL_LIVE=1)"
+  Z3LOG="$LOGDIR/z3-$RUNSTAMP.log"
+  # shellcheck disable=SC2086
+  for PB_PROFILE in debug release; do
+    log "z3 lane     : profile $PB_PROFILE"
+    (cd "$PROJECT_ROOT" && "$PB" test-compile -p "$PB_PROFILE" --compiler "$BLAISE" ${PB_TEST_ARGS:-}) >"$Z3LOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$Z3LOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "z3 test-compile ($PB_PROFILE) failed"; }
+    (cd "$PROJECT_ROOT/target" && ./TestRunner --suite TZ3Tests,TCopyTests --verbose) >>"$Z3LOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$Z3LOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "z3 live suites ($PB_PROFILE) failed"; }
+    grep -E "OK \(|FAIL" "$Z3LOG.$PB_PROFILE" | tail -3 | tee -a "$RUNLOG" || true
+  done
+  log "z3 lane     : PASS (debug+release)"
+  Z3_STATE="PASS"
+
+  log "z3 consumer : install core + driver, build clean consumers"
+  BLAISE_SQL_SRC="${BLAISE_SQL_SRC:-$PROJECT_ROOT/../blaise-sql}"
+  [ -d "$BLAISE_SQL_SRC" ] || fail "blaise-sql checkout not found: $BLAISE_SQL_SRC"
+  (cd "$BLAISE_SQL_SRC" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql install failed (z3 lane)"
+  (cd "$PROJECT_ROOT" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql-pgsql install failed (z3 lane)"
+  Z3BATCH_DIR="$SCRIPT_DIR/batches"
+  Z3BENCH_DIR="$SCRIPT_DIR/../bench"
+  (cd "$Z3BATCH_DIR/consumer" && "$PB" compile --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "z3batches consumer build failed"
+  (cd "$Z3BENCH_DIR/consumer" && "$PB" compile --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "z3bench consumer build failed"
+  Z3BATCH_BIN="$Z3BATCH_DIR/consumer/target/z3batches"
+  Z3BENCH_BIN="$Z3BENCH_DIR/consumer/target/z3bench"
+  [ -x "$Z3BATCH_BIN" ] || fail "z3batches binary missing: $Z3BATCH_BIN"
+  [ -x "$Z3BENCH_BIN" ] || fail "z3bench binary missing: $Z3BENCH_BIN"
+
+  log "z3 consumer : batch matrix vs static expected"
+  printf '%s\n' \
+    'Z3 versions pg18=true ssl=true scram=true' \
+    'Z3 tx committed_visible=1' \
+    'Z3 tx rolledback_invisible=0' \
+    'Z3 set failed_once=true sqlstate=23503 outcome=scoCallerOwned caller_active=true survivors=9001,9004' \
+    'Z3 copy rows=50 observed=50' >"$WORK/z3_expected.txt"
+  "$Z3BATCH_BIN" >"$WORK/z3_actual.txt" 2>>"$RUNLOG" || fail "z3batches consumer run failed"
+  grep -v '^Z3 done ' "$WORK/z3_actual.txt" >"$WORK/z3_cmp.txt"
+  if diff -u "$WORK/z3_expected.txt" "$WORK/z3_cmp.txt" | tee -a "$RUNLOG"; then
+    log "z3 consumer : batches PASS (static expected clean)"
+  else
+    cp "$WORK/z3_expected.txt" "$LOGDIR/z3-expected-$RUNSTAMP.txt" || true
+    cp "$WORK/z3_actual.txt" "$LOGDIR/z3-actual-$RUNSTAMP.txt" || true
+    fail "z3batches consumer output differs from expected"
+  fi
+  log "z3 observer : independent psql check of set recovery + copy"
+  SURVIVORS="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT string_agg(id::text, ',' ORDER BY id) FROM batch_exec_orders WHERE id >= 9000 AND id < 9500;")"
+  [ "$SURVIVORS" = "9001,9004" ] || fail "observer: expected survivors 9001,9004, got $SURVIVORS"
+  PARENTS="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT count(*) FROM batch_exec_parents;")"
+  [ "$PARENTS" = "50" ] || fail "observer: expected 50 parents, got $PARENTS"
+  CHILDREN="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT count(*) FROM batch_exec_children;")"
+  [ "$CHILDREN" = "1" ] || fail "observer: expected 1 child, got $CHILDREN"
+  COPYROWS="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT count(*) FROM batch_exec_orders WHERE id >= 9500 AND id < 9700;")"
+  [ "$COPYROWS" = "50" ] || fail "observer: expected 50 copy rows, got $COPYROWS"
+  log "z3 observer : survivors=$SURVIVORS parents=$PARENTS children=$CHILDREN copy=$COPYROWS"
+  Z3CONSUMER_STATE="PASS"
+
+  log "z3 bench   : versions + measured timings (tokens required)"
+  "$Z3BENCH_BIN" >"$WORK/z3bench_actual.txt" 2>>"$RUNLOG" || fail "z3bench consumer run failed"
+  tee -a "$RUNLOG" <"$WORK/z3bench_actual.txt"
+  grep -q '^Z3 bench pg18=true ssl=true$' "$WORK/z3bench_actual.txt" \
+    || fail "bench: versions token missing"
+  grep -q '^Z3 bench rows=600 batch_ms=[0-9][0-9]* scalar_ms=[0-9][0-9]*$' "$WORK/z3bench_actual.txt" \
+    || fail "bench: insert comparison token missing"
+  grep -q '^Z3 bench wide_cols=51 read_ok=true$' "$WORK/z3bench_actual.txt" \
+    || fail "bench: wide-row token missing"
+  grep -q '^Z3 bench scan_rows=1000000 scan_ms=[0-9][0-9]*$' "$WORK/z3bench_actual.txt" \
+    || fail "bench: scan token missing"
+  grep -q '^Z3 bench copy_rows=2000 copy_ms=[0-9][0-9]*$' "$WORK/z3bench_actual.txt" \
+    || fail "bench: copy token missing"
+  log "z3 bench   : PASS"
+  BENCH_STATE="PASS"
+fi
+
 # Never leak the test password or the Blaise live password into later output.
 unset BLAISE_PGSQL_PASSWORD || true
 unset PGPASSWORD || true
@@ -509,6 +618,6 @@ if [ -n "${PG_TEST_DSN:-}" ]; then
 else
   BRINGUP="cluster"
 fi
-log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE batch=$BATCH_STATE z2=$Z2_STATE z2consumer=$Z2CONSUMER_STATE db=$TEST_DB"
+log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE batch=$BATCH_STATE z2=$Z2_STATE z2consumer=$Z2CONSUMER_STATE z3=$Z3_STATE z3consumer=$Z3CONSUMER_STATE bench=$BENCH_STATE db=$TEST_DB"
 [ -n "${PG_TEST_DSN:-}" ] || cp "$SERVERLOG" "$LOGDIR/server-$RUNSTAMP.log" || true
 log "logs      : $RUNLOG"

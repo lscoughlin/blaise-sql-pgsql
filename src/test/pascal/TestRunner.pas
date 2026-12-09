@@ -21,6 +21,9 @@
   U1  Pgsql.Test.CodecsArrays  binary array codec incl. PG18 goldens
   U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
   U3/U4/U6 Pgsql.Test.BatchWrite  UNNEST INSERT/UPDATE/DELETE rewrites
+  U5  Pgsql.Test.BatchExecute  batch Execute orchestration + tx wiring
+  Z2  Pgsql.Test.Z2  transactions/concurrency/fault-injection facade
+  Z3  Pgsql.Test.Z3  named set recovering after a batched entry fails
 
   Add the unit name to uses as its card lands; suites self-register. }
 
@@ -47,7 +50,8 @@ uses
   Pgsql.Test.Transactions,
   Pgsql.Test.Cancel,
   Pgsql.Test.Copy,
-  Pgsql.Test.Z2;
+  Pgsql.Test.Z2,
+  Pgsql.Test.Z3;
 
 begin
   Halt(RunAll());

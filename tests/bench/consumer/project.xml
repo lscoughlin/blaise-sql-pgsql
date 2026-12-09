@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>z3-bench-consumer</name>
+  <version>1.0.0</version>
+  <description>Z3 bench consumer: warm scalar vs UNNEST throughput, a wide row with one accessed column, a million-row streaming scan without retaining rows, and a guarded COPY load, all through the public entry points. Prints Z3 bench lines with versions and measured timings; the harness requires the tokens, not exact timings.</description>
+
+  <build>
+    <mainSource>z3bench.pas</mainSource>
+    <executableName>z3bench</executableName>
+  </build>
+
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <name>blaise-sql-pgsql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
+</project>
