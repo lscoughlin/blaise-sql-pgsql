@@ -426,6 +426,11 @@ var
   GVictimError: string;
   GVictimIdleAfter: Boolean;
   GVictimReused: Boolean;
+  { Set when the victim fiber fails before publishing GVictimReady
+    (dial/startup/begin). The canceller watches this flag so a dead
+    victim raises instead of spinning the scheduler forever. }
+  GVictimFailed: Boolean;
+  GVictimFailError: string;
 
 const
   LiveLockKey = 424242;
@@ -441,16 +446,45 @@ var
 begin
   Clock := TPgsqlSystemClock.Create();
   try
-    Tcp := PgsqlDialTcp(GLiveParams.Host, GLiveParams.Port, 5000, Clock);
     try
-      Res := PgsqlRunStartup(Tcp, GLiveParams, Clock);
+      Tcp := PgsqlDialTcp(GLiveParams.Host, GLiveParams.Port, 5000, Clock);
+    except
+      on E: Exception do
+      begin
+        { Publish the setup failure so the canceller raises instead of
+          waiting on a GVictimReady that will never arrive, then stop:
+          the fiber is done either way, so the scheduler can drain. }
+        GVictimFailed := True;
+        GVictimFailError := E.ClassName + ': ' + E.Message;
+        Exit;
+      end;
+    end;
+    try
+      try
+        Res := PgsqlRunStartup(Tcp, GLiveParams, Clock);
+      except
+        on E: Exception do
+        begin
+          GVictimFailed := True;
+          GVictimFailError := E.ClassName + ': ' + E.Message;
+          Exit;
+        end;
+      end;
       GVictimPid := Res.Progress.BackendPid;
       GVictimSecret := Res.Progress.BackendSecret;
       GVictimReady := True;
       Trk := TPgsqlTxTracker.Create();
       try
         Opt := PgsqlDefaultTxOptions();
-        PgsqlBeginTx(Tcp, Clock, Trk, Opt, Dl(Clock, 5000));
+        try
+          PgsqlBeginTx(Tcp, Clock, Trk, Opt, Dl(Clock, 5000));
+        except
+          on E: Exception do
+          begin
+            GVictimError := E.ClassName + ': ' + E.Message;
+            Exit;
+          end;
+        end;
         { The holder already owns the session lock: this blocks in the
           read until the canceller fires. No deadline — the cancel, not
           a timeout, must release the park. }
@@ -519,23 +553,44 @@ begin
 end;
 
 procedure CancellerFiber(AArg: Pointer);
+const
+  { Bounded ready-wait: dial (5s) + startup must publish GVictimReady
+    long before this. A dead victim raises instead of spinning the
+    scheduler forever with live fibers but nothing ever becoming ready. }
+  MaxWaitMs = 30000;
 var
   Clock: TPgsqlSystemClock;
+  WaitedMs: Int;
 begin
   Clock := TPgsqlSystemClock.Create();
   try
-    while not GVictimReady do
-      FiberSleep(50);
-    { The victim blocked ~500ms after its connect; fire well inside
-      the holder's 8s window. }
-    FiberSleep(2000);
     try
+      WaitedMs := 0;
+      while not GVictimReady do
+      begin
+        if GVictimFailed then
+          raise Exception.Create('G11: victim failed before ready: ' +
+            GVictimFailError);
+        if WaitedMs >= MaxWaitMs then
+          raise Exception.Create(
+            'G11: victim never became ready (no GVictimReady)');
+        FiberSleep(50);
+        Inc(WaitedMs, 50);
+      end;
+      { The victim blocked ~500ms after its connect; fire well inside
+        the holder's 8s window. }
+      FiberSleep(2000);
       PgsqlRequestCancel(GLiveParams.Host, GLiveParams.Port, GVictimPid,
         GVictimSecret, Clock, 5000);
       GCancelSent := True;
     except
       on E: Exception do
+      begin
+        { Record for the test verdict, then raise: the fiber must end
+          failed, never spin, so the scheduler drains. }
         GCancelError := E.ClassName + ': ' + E.Message;
+        raise;
+      end;
     end;
   finally
     Clock.Free();
@@ -563,12 +618,16 @@ begin
   GVictimError := 'not-run';
   GVictimIdleAfter := False;
   GVictimReused := False;
+  GVictimFailed := False;
+  GVictimFailError := '';
   SpawnFiber(@HolderFiber, nil);
   SpawnFiber(@VictimFiber, nil);
   SpawnFiber(@CancellerFiber, nil);
   RunScheduler();
   ResetScheduler();
   AssertEquals('holder took the lock: ' + GHolderError, True, GHolderReady);
+  AssertEquals('victim setup failed: ' + GVictimFailError, False,
+    GVictimFailed);
   AssertEquals('cancel sent: ' + GCancelError, True, GCancelSent);
   AssertEquals('victim error: ' + GVictimError, '', GVictimError);
   AssertEquals('victim saw 57014', '57014', GVictimSqlState);
