@@ -15,10 +15,15 @@ uses
 const
   PgsqlOidBool = 16;
   PgsqlOidBytea = 17;
+  { name (fixed-length session identifiers like current_user) decodes
+    as text; oid (catalog object ids) decodes as an integer. Z1 needs
+    both for session and pg_catalog reads. }
+  PgsqlOidNameType = 19;
   PgsqlOidInt8 = 20;
   PgsqlOidInt2 = 21;
   PgsqlOidInt4 = 23;
   PgsqlOidText = 25;
+  PgsqlOidOidType = 26;
   PgsqlOidJson = 114;
   PgsqlOidXml = 142;
   PgsqlOidFloat4 = 700;
@@ -80,6 +85,8 @@ begin
     PgsqlOidInt2: Result := 'int2';
     PgsqlOidInt4: Result := 'int4';
     PgsqlOidText: Result := 'text';
+    PgsqlOidNameType: Result := 'name';
+    PgsqlOidOidType: Result := 'oid';
     PgsqlOidJson: Result := 'json';
     PgsqlOidXml: Result := 'xml';
     PgsqlOidFloat4: Result := 'float4';

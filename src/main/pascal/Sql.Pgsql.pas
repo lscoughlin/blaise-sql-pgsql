@@ -519,11 +519,11 @@ begin
   case AOid of
     PgsqlOidBool:
       Result := skBoolean;
-    PgsqlOidInt2, PgsqlOidInt4, PgsqlOidInt8:
+    PgsqlOidInt2, PgsqlOidInt4, PgsqlOidInt8, PgsqlOidOidType:
       Result := skInt64;
     PgsqlOidFloat4, PgsqlOidFloat8:
       Result := skFloat64;
-    PgsqlOidText, PgsqlOidVarchar:
+    PgsqlOidText, PgsqlOidVarchar, PgsqlOidNameType:
       Result := skText;
     PgsqlOidBytea:
       Result := skBinary;
@@ -805,6 +805,30 @@ begin
   end;
 end;
 
+{ Decode a binary oid (uint32, big-endian) as a non-negative Int64.
+  OIDs wrap past MaxInt32, so a signed int32 read is adjusted. }
+function PgsqlDecodeOidValue(const AData: string): Int64;
+var
+  R: TPgsqlReader;
+  V: Int;
+begin
+  if Length(AData) <> 4 then
+    raise EPgsqlCodecError.Create(
+      'PostgreSQL oid: bad length, want 4');
+  R := TPgsqlReader.Create();
+  try
+    R.Feed(AData);
+    if not R.TryReadInt32BE(V) then
+      raise EPgsqlCodecError.Create('PostgreSQL oid: truncated');
+  finally
+    R.Free();
+  end;
+  if V < 0 then
+    Result := Int64(V) + Int64(4294967296)
+  else
+    Result := Int64(V);
+end;
+
 function PgsqlDecodeCell(const AMeta: TPgsqlColumnMeta;
   const ACell: TPgsqlCell): TSqlValue;
 var
@@ -873,6 +897,19 @@ begin
             raise EPgsqlCodecError.Create(
               'PostgreSQL text: invalid UTF-8 from server');
           Result := SqlText(S);
+        end;
+      PgsqlOidNameType:
+        begin
+          S := PgsqlDecodeText(ACell.Data);
+          if not PgsqlIsValidUtf8(S) then
+            raise EPgsqlCodecError.Create(
+              'PostgreSQL name: invalid UTF-8 from server');
+          Result := SqlText(S);
+        end;
+      PgsqlOidOidType:
+        begin
+          I := PgsqlDecodeOidValue(ACell.Data);
+          Result := SqlInt64(I);
         end;
       PgsqlOidBytea:
         begin

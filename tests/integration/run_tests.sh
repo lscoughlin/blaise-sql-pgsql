@@ -16,13 +16,22 @@
 #   INITDB/PG_CTL/PSQL/OPENSSL  per-binary overrides.
 #   PG_TEST_DSN       explicitly dedicated test DSN; when set, no local
 #                     cluster is created and reference checks run against it.
+#                     Only PSQL is required in this mode (a docker-psql
+#                     wrapper works); the Blaise live lane additionally
+#                     needs BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB plus
+#                     BLAISE_PGSQL_LIVE=1 in the caller environment.
 #   SKIP_UNIT=1       skip the pasbuild unit gate (script validation only).
+#   SKIP_BASIC=1      skip the Z1 live basic lane (consumer + live units).
+#   BLAISE_SQL_SRC    blaise-sql checkout for the install lane
+#                     (default: <driver>/../blaise-sql).
+#   PB_TEST_ARGS      extra args for the live pasbuild test invocation
+#                     (e.g. --no-incremental for gate evidence).
 #   INTEG_LOGDIR      log directory override (default target/integration).
 #   KEEP_WORK=1       keep the temp cluster dir for post-mortem (else rm).
 #
-# Exit status: 0 when the unit gate, bring-up and every reference check
-# pass. Driver suites (G9+) report PENDING until they land; PENDING is not
-# a live pass and never prints PASS.
+# Exit status: 0 when the unit gate, bring-up, every reference check,
+# the Z1 live basic lane (live-gated Blaise suites + clean consumer
+# diffed against psql) all pass.
 
 set -eu
 
@@ -70,22 +79,35 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # --- toolchain ---------------------------------------------------------
-if [ -z "${PG_BINDIR:-}" ]; then
-  PG_BINDIR="$(pg_config --bindir 2>/dev/null || true)"
-fi
-[ -n "${PG_BINDIR:-}" ] || fail "no PG_BINDIR and pg_config not on PATH"
-INITDB="${INITDB:-$PG_BINDIR/initdb}"
-PG_CTL="${PG_CTL:-$PG_BINDIR/pg_ctl}"
-PSQL="${PSQL:-$PG_BINDIR/psql}"
-OPENSSL="${OPENSSL:-openssl}"
-[ -x "$INITDB" ] || fail "initdb not executable: $INITDB"
-[ -x "$PG_CTL" ] || fail "pg_ctl not executable: $PG_CTL"
-[ -x "$PSQL" ] || fail "psql not executable: $PSQL"
-command -v "$OPENSSL" >/dev/null 2>&1 || fail "openssl required for TLS lane: $OPENSSL"
+if [ -n "${PG_TEST_DSN:-}" ]; then
+  # Dedicated DSN mode: no local cluster, so only a psql client is
+  # needed (PG_TEST_DSN target must already enforce the SCRAM+TLS lane).
+  if [ -z "${PSQL:-}" ]; then
+    PSQL="$(command -v psql 2>/dev/null || true)"
+  fi
+  [ -n "${PSQL:-}" ] || fail "PSQL not set and psql not on PATH (dedicated DSN mode)"
+  [ -x "$PSQL" ] || fail "psql not executable: $PSQL"
+  OPENSSL="${OPENSSL:-openssl}"
+  PSQL_VERSION="$("$PSQL" --version)"
+  log "pg client   : $PSQL ($PSQL_VERSION) DSN mode"
+else
+  if [ -z "${PG_BINDIR:-}" ]; then
+    PG_BINDIR="$(pg_config --bindir 2>/dev/null || true)"
+  fi
+  [ -n "${PG_BINDIR:-}" ] || fail "no PG_BINDIR and pg_config not on PATH"
+  INITDB="${INITDB:-$PG_BINDIR/initdb}"
+  PG_CTL="${PG_CTL:-$PG_BINDIR/pg_ctl}"
+  PSQL="${PSQL:-$PG_BINDIR/psql}"
+  OPENSSL="${OPENSSL:-openssl}"
+  [ -x "$INITDB" ] || fail "initdb not executable: $INITDB"
+  [ -x "$PG_CTL" ] || fail "pg_ctl not executable: $PG_CTL"
+  [ -x "$PSQL" ] || fail "psql not executable: $PSQL"
+  command -v "$OPENSSL" >/dev/null 2>&1 || fail "openssl required for TLS lane: $OPENSSL"
 
-PG_VERSION="$("$PG_BINDIR/pg_config" --version 2>/dev/null || echo unknown)"
-PSQL_VERSION="$("$PSQL" --version)"
-log "pg binaries : $PG_BINDIR ($PG_VERSION / $PSQL_VERSION)"
+  PG_VERSION="$("$PG_BINDIR/pg_config" --version 2>/dev/null || echo unknown)"
+  PSQL_VERSION="$("$PSQL" --version)"
+  log "pg binaries : $PG_BINDIR ($PG_VERSION / $PSQL_VERSION)"
+fi
 
 # --- unit gate -----------------------------------------------------------
 UNIT_STATE="SKIPPED"
@@ -96,7 +118,10 @@ else
   [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
   log "unit gate : $PB test --compiler $BLAISE"
   UNITLOG="$LOGDIR/unit-$RUNSTAMP.log"
-  (cd "$PROJECT_ROOT" && "$PB" test --compiler "$BLAISE") >"$UNITLOG" 2>&1 \
+  # The unit gate is always the no-live gate: a caller-exported
+  # BLAISE_PGSQL_LIVE must not switch it to the live suites (those run
+  # in the basic lane, scoped to the TLS-capable suites).
+  (cd "$PROJECT_ROOT" && env -u BLAISE_PGSQL_LIVE "$PB" test --compiler "$BLAISE") >"$UNITLOG" 2>&1 \
     || { tail -30 "$UNITLOG" | tee -a "$RUNLOG"; fail "unit gate failed (see $UNITLOG)"; }
   log "unit gate : PASS"
   UNIT_STATE="PASS"
@@ -201,30 +226,138 @@ fi
 
 # --- reference SQL (psql, ON_ERROR_STOP) -----------------------------------
 log "database  : $TEST_DB"
-log "fixtures  : $FIXTURES/001_base.sql"
+log "fixtures  : $FIXTURES/001_base.sql $FIXTURES/002_arrays.sql $FIXTURES/003_basic.sql"
 export PGSSLMODE=verify-full
-"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q -f "$FIXTURES/001_base.sql" >>"$RUNLOG" 2>&1 \
+# Fixtures stream over stdin (not -f) so a caller-supplied PSQL that
+# runs elsewhere (e.g. docker exec) can still read them.
+"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/001_base.sql" >>"$RUNLOG" 2>&1 \
   || fail "fixture migration failed"
+"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/002_arrays.sql" >>"$RUNLOG" 2>&1 \
+  || fail "array fixture failed"
+"$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q <"$FIXTURES/003_basic.sql" >>"$RUNLOG" 2>&1 \
+  || fail "basic fixture failed"
 
 log "reference : version/ssl/session checks"
 "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -q \
   -c "SELECT version();" \
   -c "SHOW ssl;" \
+  -c "SHOW password_encryption;" \
   -c "SELECT current_user, current_database();" | tee -a "$RUNLOG"
 [ "$(printf '%s' "$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SHOW ssl;")")" = "on" ] \
   || fail "TLS lane not active (SHOW ssl <> on)"
+[ "$(printf '%s' "$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SHOW password_encryption;")")" = "scram-sha-256" ] \
+  || fail "password lane not SCRAM"
 
 log "reference : smoke rows"
 ROWS="$("$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt -c "SELECT count(*) FROM z0_smoke;")"
 [ "$ROWS" = "3" ] || fail "expected 3 smoke rows, got $ROWS"
 log "smoke rows: $ROWS"
 
-# --- driver suites (G9+) ---------------------------------------------------
-# No linked driver session exists yet (G7/G9 unlanded), so there is no
-# executable driver suite to run. PENDING is recorded explicitly and is
-# never a live pass.
-log "driver suites: PENDING (G9 session/cursor unlanded)"
+if [ -z "${PG_TEST_DSN:-}" ]; then
+  log "reference : pg_hba SCRAM on TCP (superuser)"
+  HBA="$("$PSQL" "$SUPER_DSN" -v ON_ERROR_STOP=1 -qAt -c \
+    "SELECT string_agg(type || '/' || database || '/' || auth_method, ',' ORDER BY line_number) FROM pg_hba_file_rules WHERE address IS NOT NULL;")"
+  log "pg_hba tcp : $HBA"
+  case "$HBA" in
+    *scram-sha-256*) log "pg_hba    : SCRAM on TCP confirmed" ;;
+    *) fail "pg_hba does not offer SCRAM on TCP: $HBA" ;;
+  esac
+fi
 
-log "summary   : unit=$UNIT_STATE cluster=PASS reference=PASS driver=PENDING db=$TEST_DB"
+# --- Z1 basic lane ---------------------------------------------------------
+# Live-gated Blaise suites: Pgsql.Test.Basic (the Z1 first consumer:
+# SCRAM/TLS session, scalar binds, NULL/bytea, decimals/temporal/
+# UUID/doc, catalog OIDs, the long stream, overload probes, direct +
+# pool paths) plus the G9/G7 live companions, all of which connect with
+# smPrefer and pass on the TLS-only lane. G10/G11 live suites connect
+# with smDisable (and cancel cannot upgrade to TLS), so they need a
+# plaintext-capable server and stay on their own docker-stock evidence;
+# they are not run on this lane. The clean consumer in
+# tests/integration/basic/ is diffed against independent psql output.
+BASIC_STATE="SKIPPED"
+CONSUMER_STATE="SKIPPED"
+if [ "${SKIP_BASIC:-0}" = 1 ]; then
+  log "basic lane  : SKIPPED (SKIP_BASIC=1)"
+else
+  [ -n "${PB:-}" ] || fail "PB (pasbuild) not set"
+  [ -n "${BLAISE:-}" ] || fail "BLAISE (blaise compiler) not set"
+  if [ -z "${PG_TEST_DSN:-}" ]; then
+    export BLAISE_PGSQL_HOST="$TEST_HOST"
+    export BLAISE_PGSQL_PORT="$TEST_PORT"
+    export BLAISE_PGSQL_USER="$TEST_ROLE"
+    export BLAISE_PGSQL_PASSWORD="$(cat "$PGPASSWORD_FILE")"
+    export BLAISE_PGSQL_DB="$TEST_DB"
+    export BLAISE_PGSQL_LIVE=1
+  else
+    [ -n "${BLAISE_PGSQL_LIVE:-}" ] \
+      || fail "dedicated DSN mode needs BLAISE_PGSQL_LIVE=1 with BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB preset"
+  fi
+  log "basic lane  : live Blaise suites (BLAISE_PGSQL_LIVE=1)"
+  BASICLOG="$LOGDIR/basic-$RUNSTAMP.log"
+  # pasbuild test does not forward runner args (it only appends
+  # configured framework options), so compile through pasbuild and run
+  # the TLS-capable suites in the built binary directly, debug and
+  # release (each profile rebuilds target/TestRunner in place).
+  for PB_PROFILE in debug release; do
+    log "basic lane  : profile $PB_PROFILE"
+    # shellcheck disable=SC2086
+    (cd "$PROJECT_ROOT" && "$PB" test-compile -p "$PB_PROFILE" --compiler "$BLAISE" ${PB_TEST_ARGS:-}) >"$BASICLOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$BASICLOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "basic test-compile ($PB_PROFILE) failed"; }
+    (cd "$PROJECT_ROOT/target" && ./TestRunner --suite TBasicTests,TSessionTests,TStartupTests --verbose) >>"$BASICLOG.$PB_PROFILE" 2>&1 \
+      || { tail -30 "$BASICLOG.$PB_PROFILE" | tee -a "$RUNLOG"; fail "basic live suites ($PB_PROFILE) failed"; }
+    grep -E "OK \(|FAIL" "$BASICLOG.$PB_PROFILE" | tail -3 | tee -a "$RUNLOG" || true
+  done
+  log "basic lane  : PASS (debug+release)"
+  BASIC_STATE="PASS"
+
+  log "consumer    : install core + driver, build clean consumer"
+  BLAISE_SQL_SRC="${BLAISE_SQL_SRC:-$PROJECT_ROOT/../blaise-sql}"
+  [ -d "$BLAISE_SQL_SRC" ] || fail "blaise-sql checkout not found: $BLAISE_SQL_SRC"
+  (cd "$BLAISE_SQL_SRC" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql install failed"
+  (cd "$PROJECT_ROOT" && "$PB" install --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "blaise-sql-pgsql install failed"
+  BASIC_DIR="$SCRIPT_DIR/basic"
+  (cd "$BASIC_DIR/consumer" && "$PB" compile --compiler "$BLAISE") >>"$RUNLOG" 2>&1 \
+    || fail "clean consumer build failed"
+  CONSUMER_BIN="$BASIC_DIR/consumer/target/z1consumer"
+  [ -x "$CONSUMER_BIN" ] || fail "consumer binary missing: $CONSUMER_BIN"
+
+  log "consumer    : psql expected vs consumer actual"
+  "$PSQL" "$DSN" -v ON_ERROR_STOP=1 -qAt \
+    -c "SELECT 'Z1 session user=' || current_user;" \
+    -c "SELECT 'Z1 session db=' || current_database();" \
+    -c "SELECT 'Z1 session version18=' || ((current_setting('server_version_num')::bigint / 10000)::bigint = 18);" \
+    -c "SELECT 'Z1 session ssl=' || ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid();" \
+    -c "SELECT 'Z1 scalar flag=' || true || ' num=' || (-42) || ' unum=' || 42 || ' fmatch=' || (1.5 = 1.5) || ' txt=z1-text hex=' || encode('\x0001faff'::bytea, 'hex') || ' bigun=' || numeric '10000000000000000000';" \
+    -c "SELECT 'Z1 nulls nisnull=' || (NULL::int IS NULL) || ' elen=' || octet_length(''::bytea) || ' nilint_null=' || (NULL::int IS NULL) || ' lit0_null=' || (''::bytea IS NULL) || ' litnull_null=' || (NULL::bytea IS NULL);" \
+    -c "SELECT 'Z1 rich date=' || date '2024-02-29' || ' time=' || time '09:30:05.123456' || ' epoch=' || (extract(epoch FROM timestamptz '2024-02-29 12:00:00+00'))::bigint || ' dsecs=' || (extract(epoch FROM interval '90 seconds'))::bigint || ' uuid=' || uuid '123e4567-e89b-12d3-a456-426614174000' || ' json_a=' || ((('{\"a\":1}'::jsonb)->>'a')) || ' xml_total=' || ((xpath('/order/total/text()', '<order id=\"7\"><total>19.99</total></order>'::xml))[1]::text) || ' big=' || numeric '12345678901234567890123456789.123456789' || ' scaled=' || numeric '1.10';" \
+    -c "SELECT 'Z1 stream count=' || count(*) || ' sum=' || sum(v) FROM generate_series(1, 200000) AS v;" \
+    -c "SELECT 'Z1 pool txt=pool-one-shot';" \
+    -c "SELECT 'Z1 native one=' || 1;" \
+    >"$WORK/expected.txt" 2>>"$RUNLOG" || fail "psql expected capture failed"
+  "$CONSUMER_BIN" >"$WORK/actual.txt" 2>>"$RUNLOG" || fail "clean consumer run failed"
+  # The consumer's trailing progress line has no psql mirror.
+  grep -v '^Z1 done ' "$WORK/actual.txt" >"$WORK/actual_cmp.txt"
+  if diff -u "$WORK/expected.txt" "$WORK/actual_cmp.txt" | tee -a "$RUNLOG"; then
+    log "consumer    : PASS (psql diff clean)"
+    CONSUMER_STATE="PASS"
+  else
+    cp "$WORK/expected.txt" "$LOGDIR/basic-expected-$RUNSTAMP.txt" || true
+    cp "$WORK/actual.txt" "$LOGDIR/basic-actual-$RUNSTAMP.txt" || true
+    fail "consumer output differs from psql expected"
+  fi
+fi
+
+# Never leak the test password or the Blaise live password into later output.
+unset BLAISE_PGSQL_PASSWORD || true
+unset PGPASSWORD || true
+
+if [ -n "${PG_TEST_DSN:-}" ]; then
+  BRINGUP="dsn"
+else
+  BRINGUP="cluster"
+fi
+log "summary   : unit=$UNIT_STATE bringup=$BRINGUP reference=PASS basic=$BASIC_STATE consumer=$CONSUMER_STATE db=$TEST_DB"
 [ -n "${PG_TEST_DSN:-}" ] || cp "$SERVERLOG" "$LOGDIR/server-$RUNSTAMP.log" || true
 log "logs      : $RUNLOG"
