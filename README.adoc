@@ -169,3 +169,48 @@ else keeps scalar executions with identical per-entry results:
   wire, endianness and separately compiled class/capability calls
   before claiming that target. Record OS, CPU and Blaise backend with
   every benchmark.
+
+== Benchmarks (Z3-BENCH)
+
+`tests/bench/` holds two clean applications, each built only against
+the installed `blaise-sql` + `blaise-sql-pgsql` packages.
+`consumer/` is the Z3 capability consumer (versions, 600-row
+batch-vs-scalar comparison, wide row, million-row scan, COPY load),
+wired into the `run_tests.sh` Z3 lane. `deterministic/consumer/` is
+the Z3-BENCH application gated by `run_bench.sh`: it inserts the
+same 600 rows twice into its own table — once through a single
+`PrepareBatch` queue (one `B.Exec` call; the driver chunks at most
+512 entries per binary-array Execute, so 600 entries take exactly 2
+chunk-Executes) and once through 600 scalar `Conn.Exec` calls. After
+each phase it reads `count(*)` and `sum(total)` back through the
+driver; the harness diffs the deterministic lines and an independent
+`psql` observer checks the final table state.
+
+[source,sh]
+----
+PB="$PB" BLAISE="$BLAISE" PSQL="$PSQL" \
+  BLAISE_PGSQL_HOST=127.0.0.1 BLAISE_PGSQL_PORT=55436 \
+  BLAISE_PGSQL_USER=blaise_test BLAISE_PGSQL_DB=blaise_test \
+  BLAISE_PGSQL_LIVE=1 \
+  bash tests/bench/run_bench.sh
+----
+
+Final revision pair (core `sql/integration` `fff0338`, driver
+`sql/integration` at the Z3 merge `3ab1cab` plus the Z3-BENCH merge,
+Blaise `v0.17.0-SNAPSHOT` branch-built,
+PasBuild `1.11.1`, PostgreSQL `18.7` docker): 600-entry INSERT,
+one batch `Exec` vs 600 scalar `Exec` calls on the same server.
+
+[cols="2,1,1,1,1",options="header"]
+|===
+|Gate |Profile |Lane |Batch (1 `Exec`) |Scalar (600 `Exec`)
+|`run_bench.sh` consumer |default |plaintext PG |38 ms |619 ms
+|`run_bench.sh` consumer |default |TLS + SCRAM PG |51 ms |758 ms
+|`TestLiveBenchmarkComparison` |debug |plaintext PG |43–69 ms |633–696 ms
+|`TestLiveBenchmarkComparison` |release |plaintext PG |41 ms |662 ms
+|===
+
+Ranges are across repeated runs on the same server. The 1-Execute-per-chunk wire
+shape is proved by the scripted `Pgsql.Test.BatchWrite` goldens (one
+Parse+Bind per chunk, format code 1, one binary array per target
+column) and the chunked-ordinal tests across the 512-entry boundary.
