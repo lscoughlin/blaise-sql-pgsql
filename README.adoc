@@ -68,3 +68,45 @@ PB=pasbuild BLAISE=blaise
 * Live gate: `BLAISE_PGSQL_LIVE=1` with `BLAISE_PGSQL_HOST/PORT/USER/`
   `PASSWORD/DB` (defaults `127.0.0.1:55432`, `postgres`) runs the
   acceptance row against PostgreSQL 18.
+
+== Benchmarks (Z3-BENCH)
+
+`tests/bench/` holds the third clean application (`consumer/`, built
+only against the installed `blaise-sql` + `blaise-sql-pgsql`
+packages) and its gate (`run_bench.sh`). The consumer inserts the
+same 600 rows twice into its own table: once through a single
+`PrepareBatch` queue (one `B.Exec` call; the driver chunks at most
+512 entries per binary-array Execute, so 600 entries take exactly 2
+chunk-Executes) and once through 600 scalar `Conn.Exec` calls. After
+each phase it reads `count(*)` and `sum(total)` back through the
+driver; the harness diffs the deterministic lines and an independent
+`psql` observer checks the final table state.
+
+[source,sh]
+----
+PB="$PB" BLAISE="$BLAISE" PSQL="$PSQL" \
+  BLAISE_PGSQL_HOST=127.0.0.1 BLAISE_PGSQL_PORT=55436 \
+  BLAISE_PGSQL_USER=blaise_test BLAISE_PGSQL_DB=blaise_test \
+  BLAISE_PGSQL_LIVE=1 \
+  bash tests/bench/run_bench.sh
+----
+
+Final revision pair (core `sql/integration` `fff0338`, driver
+`sql/integration` + Z3-BENCH, Blaise `v0.17.0-SNAPSHOT` branch-built,
+PasBuild `1.11.1`, PostgreSQL `18.7` docker): 600-entry INSERT,
+one batch `Exec` vs 600 scalar `Exec` calls on the same server.
+
+[cols="1,1,1,1",options="header"]
+|===
+|Profile |Lane |Batch (1 `Exec`) |Scalar (600 `Exec`)
+|debug |plaintext PG |43 ms |633 ms
+|release |plaintext PG |41 ms |662 ms
+|debug |TLS + SCRAM PG |51 ms |758 ms
+|===
+
+The in-suite comparison (`TBatchExecuteTests.TestLiveBenchmarkComparison`,
+same 600 rows) agrees: debug batch 43–69 ms vs scalar 633–696 ms,
+release batch 41 ms vs scalar 662 ms. The 1-Execute-per-chunk wire
+shape is proved by the scripted `Pgsql.Test.BatchWrite` goldens (one
+Parse+Bind per chunk, format code 1, one binary array per target
+column) and the chunked-ordinal tests across the 512-entry boundary.
