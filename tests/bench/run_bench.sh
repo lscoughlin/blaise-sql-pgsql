@@ -133,7 +133,7 @@ else
 fi
 
 log "versions  : $($PB --version 2>&1 | head -1)"
-log "versions  : $("$BLAISE" --version 2>&1 | head -1)"
+log "versions  : $("$BLAISE" 2>&1 | head -1)"
 log "versions  : $("${OBSERVE[@]}" -c "SELECT version();" 2>/dev/null | head -1)"
 log "database  : $BLAISE_PGSQL_DB as $DSN_USER @ $BLAISE_PGSQL_HOST:$BLAISE_PGSQL_PORT"
 
