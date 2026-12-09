@@ -9,12 +9,16 @@
   G4  Pgsql.Test.Placeholders (Haiku)
   G5  Pgsql.Test.CodecsScalar (Haiku)
   G6  Pgsql.Test.CodecsRich
+  U1  Pgsql.Test.CodecsArrays  binary ArrayType codec
+  U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
   G7  Pgsql.Test.Startup   live + scripted transcripts
   G8  Pgsql.Test.Extended  prepare/bind/execute pump
   G9  Pgsql.Test.Session   cursor/result lifetime over live PG
   G10 Pgsql.Test.Transactions
   G11 Pgsql.Test.Cancel
   G12 Pgsql.Test.Copy
+  U1  Pgsql.Test.CodecsArrays  binary array codec incl. PG18 goldens
+  U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
 
   Add the unit name to uses as its card lands; suites self-register. }
 
@@ -30,6 +34,8 @@ uses
   Pgsql.Test.Placeholders,
   Pgsql.Test.CodecsScalar,
   Pgsql.Test.CodecsRich,
+  Pgsql.Test.CodecsArrays,
+  Pgsql.Test.BatchShape,
   Pgsql.Test.Startup,
   Pgsql.Test.Extended,
   Pgsql.Test.Session,
