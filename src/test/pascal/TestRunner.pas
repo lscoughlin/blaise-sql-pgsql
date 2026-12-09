@@ -23,7 +23,8 @@ program TestRunner;
 uses
   blaise.testing,
   blaise.testing.runner.text,
-  Pgsql.Test.G0;
+  Pgsql.Test.G0,
+  Pgsql.Test.Placeholders;
 
 begin
   Halt(RunAll());
