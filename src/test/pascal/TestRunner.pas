@@ -23,7 +23,10 @@ program TestRunner;
 uses
   blaise.testing,
   blaise.testing.runner.text,
-  Pgsql.Test.G0;
+  Pgsql.Test.G0,
+  Pgsql.Test.Wire,
+  Pgsql.Test.Transport,
+  Pgsql.Test.Auth;
 
 begin
   Halt(RunAll());
