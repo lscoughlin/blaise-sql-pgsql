@@ -96,17 +96,16 @@ Final revision pair (core `sql/integration` `fff0338`, driver
 PasBuild `1.11.1`, PostgreSQL `18.7` docker): 600-entry INSERT,
 one batch `Exec` vs 600 scalar `Exec` calls on the same server.
 
-[cols="1,1,1,1",options="header"]
+[cols="2,1,1,1,1",options="header"]
 |===
-|Profile |Lane |Batch (1 `Exec`) |Scalar (600 `Exec`)
-|debug |plaintext PG |43 ms |633 ms
-|release |plaintext PG |41 ms |662 ms
-|debug |TLS + SCRAM PG |51 ms |758 ms
+|Gate |Profile |Lane |Batch (1 `Exec`) |Scalar (600 `Exec`)
+|`run_bench.sh` consumer |default |plaintext PG |38 ms |619 ms
+|`run_bench.sh` consumer |default |TLS + SCRAM PG |51 ms |758 ms
+|`TestLiveBenchmarkComparison` |debug |plaintext PG |43–69 ms |633–696 ms
+|`TestLiveBenchmarkComparison` |release |plaintext PG |41 ms |662 ms
 |===
 
-The in-suite comparison (`TBatchExecuteTests.TestLiveBenchmarkComparison`,
-same 600 rows) agrees: debug batch 43–69 ms vs scalar 633–696 ms,
-release batch 41 ms vs scalar 662 ms. The 1-Execute-per-chunk wire
+Ranges are across repeated runs on the same server. The 1-Execute-per-chunk wire
 shape is proved by the scripted `Pgsql.Test.BatchWrite` goldens (one
 Parse+Bind per chunk, format code 1, one binary array per target
 column) and the chunked-ordinal tests across the 512-entry boundary.
