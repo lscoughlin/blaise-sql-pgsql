@@ -190,12 +190,12 @@ type
       APattern: TSqlNamedVariablePattern);
     destructor Destroy; override;
     { Only one member of the CreateCommandSet overload group can be
-      overridden from another unit (compiler limitation): the full
-      form carries the deadline. The shorter forms stay abstract until
-      card C1. The single override still spells `overload` — without
-      it the compiler matches no vtable slot. }
+      overridden from another unit, and it must be a bare `override`
+      (compiler limitation: `overload; override` matches no vtable
+      slot, bare x3 is a duplicate). The full form carries the
+      deadline. The shorter forms stay abstract until card C1. }
     function CreateCommandSet(const ASavepointName: string;
-      const AOp: TSqlOperation): TSqlCommandSet; overload; override;
+      const AOp: TSqlOperation): TSqlCommandSet; override;
     function Prepare(const ASql: string): TSqlStatement; override;
     function PrepareBatch(const ASql: string): TBatchStatement;
       override;

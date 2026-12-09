@@ -1268,10 +1268,10 @@ type
   public
     constructor Create(AGuard: TSqlLeaseGuard; AOwner: TSqlOwner);
     { Single-member overload-group override (see Sql.Pgsql): only the
-      full form can be overridden from another unit; the shorter forms
-      stay abstract. }
+      full form can be overridden from another unit, as a bare
+      override; the shorter forms stay abstract. }
     function CreateCommandSet(const ASavepointName: string;
-      const AOp: TSqlOperation): TSqlCommandSet; overload; override;
+      const AOp: TSqlOperation): TSqlCommandSet; override;
     function Prepare(const ASql: string): TSqlStatement; override;
     function PrepareBatch(const ASql: string): TBatchStatement;
       override;
