@@ -42,6 +42,12 @@ type
   TZ2Tests = class(TTestCase)
   private
     function NeedLive: Boolean;
+    procedure Z2Exec(Cmds: TSqlCommands; const ASql: string;
+      const AParams: TSqlParamArray; Affected: Int64);
+    procedure Z2Insert(Cmds: TSqlCommands; AId: Int64;
+      const ABody: string);
+    procedure Z2SetupProbe(DB: TSqlConnection);
+    procedure Z2ExecDdl(Cmds: TSqlCommands; const ASql: string);
   published
     procedure TestBeginCommitCycle;
     procedure TestSavepointCycle;
@@ -661,7 +667,7 @@ begin
   end;
 end;
 
-procedure Z2Exec(Cmds: TSqlCommands; const ASql: string;
+procedure TZ2Tests.Z2Exec(Cmds: TSqlCommands; const ASql: string;
   const AParams: TSqlParamArray; Affected: Int64);
 var
   Res: TSqlCommandResult;
@@ -670,7 +676,8 @@ begin
   AssertTrue('exec affected: ' + ASql, Res.RowsAffected = Affected);
 end;
 
-procedure Z2Insert(Cmds: TSqlCommands; AId: Int64; const ABody: string);
+procedure TZ2Tests.Z2Insert(Cmds: TSqlCommands; AId: Int64;
+  const ABody: string);
 var
   Params: TSqlParamArray;
 begin
@@ -681,7 +688,7 @@ begin
     Params, 1);
 end;
 
-procedure Z2SetupProbe(DB: TSqlConnection);
+procedure TZ2Tests.Z2SetupProbe(DB: TSqlConnection);
 var
   Params: TSqlParamArray;
   Res: TSqlCommandResult;
@@ -691,7 +698,7 @@ begin
   AssertTrue('setup delete ran', Res.RowsAffected >= 0);
 end;
 
-procedure Z2ExecDdl(Cmds: TSqlCommands; const ASql: string);
+procedure TZ2Tests.Z2ExecDdl(Cmds: TSqlCommands; const ASql: string);
 var
   Params: TSqlParamArray;
   Res: TSqlCommandResult;
