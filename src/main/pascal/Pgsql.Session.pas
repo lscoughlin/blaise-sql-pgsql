@@ -76,6 +76,12 @@ type
       protocol violation: Disconnect, reset the cache, bump the
       generation. The session must be reconnected before reuse. }
     procedure Invalidate;
+    { Drop every cached server plan name without touching the
+      connection. Call after DISCARD ALL (which deallocates every
+      server-side plan): cached statement names would otherwise
+      re-bind to different statements. Generation is unchanged — the
+      backend is the same. Raises when not open. }
+    procedure ResetPrepareCache;
     { Claim the reader/writer for one execution. Raises
       EPgsqlConnectionError when another execution holds it. }
     procedure BeginExecution;
@@ -175,6 +181,12 @@ end;
 function TPgsqlSession.IsOpen: Boolean;
 begin
   Result := FConn.IsOpen();
+end;
+
+procedure TPgsqlSession.ResetPrepareCache;
+begin
+  CheckOpen('reset-prepare-cache');
+  FCache.Reset();
 end;
 
 procedure TPgsqlSession.Invalidate;

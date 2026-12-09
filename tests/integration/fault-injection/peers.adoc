@@ -1,0 +1,65 @@
+= Z2 fault-injection peers
+
+The scripted lost-acknowledgement peers are byte scripts, not live
+servers. They execute in the unit gate (no PostgreSQL needed) inside
+`Pgsql.Test.Z2`, driving the real `TPgsqlDriverSession` over a
+trust-startup peer. Each peer below names its inbound script, the
+frontend golden it must observe exactly once, and the verdict the
+driver must produce. No peer ever replays: a second attempt after a
+lost acknowledgement sends nothing.
+
+== Peers
+
+Trust preamble (every peer): `AuthenticationOk`, two
+`ParameterStatus` (`client_encoding=UTF8`, `server_version=18.0`),
+`BackendKeyData(1234, 5678)`, `ReadyForQuery('I')`.
+
+commit-lost-ack (EOF):: Inbound appends `CommandComplete(BEGIN)` +
+  `ReadyForQuery('T')` and then ends: the COMMIT acknowledgement never
+  arrives (`ReadFull` returns empty, the session observes EOF).
+  Golden: exactly one simple-Query `COMMIT` in the outbox.
+  Verdict: `ESqlUnknownOutcomeError` with `sdUnknown`,
+  `CommitLostToCancel` clear, session retired, second `Commit`
+  refused with no new bytes.
+
+commit-lost-to-cancel:: Inbound appends `CommandComplete(BEGIN)` +
+  `ReadyForQuery('T')`; every read past the script raises
+  `EFiberCancelled`, exactly what the runtime delivers when a parked
+  commit wait is cancelled after COMMIT reached the wire.
+  Golden: exactly one simple-Query `COMMIT` in the outbox.
+  Verdict: `EFiberCancelled` propagates, `CommitLostToCancel` set,
+  session retired, second `Commit` refused with no new bytes. The core
+  reads the flag in its cancelled-commit paths and reports
+  `scoUnknown` / `stUnknown` instead of a rollback.
+
+commit-refused:: Inbound appends `CommandComplete(BEGIN)` +
+  `ReadyForQuery('T')`, then `ErrorResponse(40001)` +
+  `ReadyForQuery('E')`, then `CommandComplete(ROLLBACK)` +
+  `ReadyForQuery('I')`, then `CommandComplete(DISCARD ALL)` +
+  `ReadyForQuery('I')`.
+  Verdict: usable `ESqlError` with the server SQLSTATE, never unknown;
+  the session stays open, `ROLLBACK` recovers it and `DISCARD ALL`
+  resets it for reuse. Abort is not unknown.
+
+pre-send-expiry:: Inbound appends `CommandComplete(BEGIN)` +
+  `ReadyForQuery('T')`; `Commit` runs under an already-expired
+  deadline.
+  Verdict: usable `ESqlTimeoutError`, session open, no `COMMIT` bytes
+  on the wire. Nothing transmitted means the outcome is known.
+
+guard-rejection:: Trust preamble only; `Commit` runs with no active
+  transaction, then `BEGIN` runs twice against one `BEGIN` reply.
+  Verdict: usable `ESqlStateError` in both cases, nothing transmitted
+  for the refused verbs, exactly one `BEGIN` on the wire.
+
+== Live counterparts
+
+A database outage during commit cannot be staged deterministically
+against live PostgreSQL, so the live lane does not kill the server:
+the scripted peers above prove unknown outcome and no replay. The
+live lane (`TZ2Tests` plus the `z2tx` / `z2conc` consumers) proves the
+contrasts through the public facade instead: acknowledged commit,
+confirmed rollback, the savepoint survivor pattern, a joined caller
+transaction, size-one reuse with `DISCARD ALL` reset, server-side
+cancel of a blocked query (`57014`, same session reused), pool waiter
+cancel/close accounting and unread-result abandonment.

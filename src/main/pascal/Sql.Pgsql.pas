@@ -50,6 +50,7 @@ uses
   Pgsql.Proto.Wire, Pgsql.Auth, Pgsql.Codecs.Scalar, Pgsql.Codecs.Rich,
   Pgsql.Connection, Pgsql.Connector, Pgsql.Copy, Pgsql.Cursor,
   Pgsql.Extended, Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup,
+  Pgsql.Transactions,
   Pgsql.Transport, Pgsql.Batch.Shape, Pgsql.Batch.Keys, Pgsql.Batch.Insert,
   Pgsql.Batch.Update, Pgsql.Batch.Delete;
 
@@ -242,16 +243,45 @@ type
     The batch shape cache (U2) is N-independent: values never enter its
     key, so rebound batches reuse the same shape entry. The UNNEST
     rewrites (U3/U4/U6) execute through TryExecBatch; any decline
-    returns False and the core runs its ordered scalar fallback. }
+    returns False and the core runs its ordered scalar fallback.
+    Transaction verbs (card Z2 over the G10 pump) run simple-protocol
+    control statements over the live session with a server-side
+    tracker mirror: a refused COMMIT aborts, a lost COMMIT
+    acknowledgement is unknown (ESqlUnknownOutcomeError, never
+    committed), and a cancel after COMMIT was sent records
+    CommitLostToCancel while EFiberCancelled propagates. }
   TPgsqlDriverSession = class(TSqlDriverSession)
   private
     FSession: TPgsqlSession;
     FDiscarded: Boolean;
     FShapeCache: TPgsqlShapeCache;
+    { Server-side transaction mirror (card G10): synced from every
+      observed ReadyForQuery before a control verb runs, so the
+      driver-side guards agree with the session the cursor path left
+      behind. }
+    FTracker: TPgsqlTxTracker;
+    { Sticky once COMMIT is transmitted and its acknowledgement is
+      lost to fibre cancellation: the commit may have taken effect
+      even though EFiberCancelled propagates. The core reads this in
+      its cancelled-commit paths to report unknown, never rolled
+      back. A session in this state is retired, never reused. }
+    FCommitLostToCancel: Boolean;
     function RunExec(const ASql: string;
       const AParamOids: array of Int;
       const AParams: array of TPgsqlExtendedParam; ADeadlineMs: Int64;
       out ATag: TPgsqlCommandResult): Boolean;
+    { Mirror the session's last observed server status into the
+      tracker. }
+    procedure SyncTracker;
+    { Run one simple-protocol control statement over the live session
+      to ReadyForQuery and return its outcome. Server refusals are
+      synced (never guessed) and propagate as EPgsqlServerError;
+      transport loss, timeouts and framing violations invalidate the
+      session; EFiberCancelled propagates with the session already
+      retired. }
+    function RunControl(const ASql, AWhat, AWantTag: string;
+      ADeadlineMs: Int64): TPgsqlTxOutcome;
+    function MapCommitError(E: Exception): Exception;
   public
     constructor Create(ASession: TPgsqlSession);
     destructor Destroy; override;
@@ -280,6 +310,7 @@ type
     procedure Rollback(const AOp: TSqlOperation); override;
     procedure ResetForReuse(const AOp: TSqlOperation); override;
     procedure Discard; override;
+    function CommitLostToCancel: Boolean; override;
     function IsDiscarded: Boolean;
     function SessionGeneration: Int64;
     property InnerSession: TPgsqlSession read FSession;
@@ -492,6 +523,27 @@ begin
     Exit;
   end;
   Result := AOp.DeadlineNs div 1000000;
+end;
+
+{ Wire byte for a session transaction status. The G10 pump reports the
+  status as an enum; the G9 session records the raw ReadyForQuery byte. }
+function PgsqlReadyStatusByte(AStatus: TPgsqlReadyStatus): Byte;
+begin
+  if AStatus = rsInTransaction then
+    Result := PgsqlReadyInTx
+  else if AStatus = rsFailedTransaction then
+    Result := PgsqlReadyFailed
+  else
+    Result := PgsqlReadyIdle;
+end;
+
+{ Pre-send deadline expiry: nothing reached the wire, so the session
+  stays usable. Used by the control verbs when the send never started. }
+function ControlTimeoutUsable(const AWhat: string): ESqlTimeoutError;
+begin
+  Result := ESqlTimeoutError.Create(
+    'PostgreSQL ' + AWhat + ': deadline expired before sending',
+    PgsqlDriverName, AWhat, '', 0, sdUsable);
 end;
 
 function PgsqlMapPattern(APattern: TSqlNamedVariablePattern):
@@ -1135,6 +1187,8 @@ begin
   FSession := ASession;
   FDiscarded := False;
   FShapeCache := TPgsqlShapeCache.Create(PgsqlDefaultShapeCacheSize);
+  FTracker := TPgsqlTxTracker.Create();
+  FCommitLostToCancel := False;
 end;
 
 destructor TPgsqlDriverSession.Destroy;
@@ -1145,6 +1199,7 @@ begin
     on E: Exception do
       ;
   end;
+  FTracker.Free();
   FShapeCache.Free();
   FSession.Free();
   inherited Destroy();
@@ -1503,50 +1558,370 @@ begin
   end;
 end;
 
+procedure TPgsqlDriverSession.SyncTracker;
+begin
+  FTracker.Sync(FSession.ReadyStatus());
+end;
+
+{ One simple-protocol control statement over the live session. The
+  caller owns the guards; this owns the op lock, the send, the
+  ReadyForQuery drive and the status sync. ASent is True once the
+  control bytes left, so the caller can tell a pre-send expiry
+  (nothing transmitted, session usable) from a lost acknowledgement.
+  Phase-zero failures (no op, nothing sent) arrive already mapped.
+  Pump violations invalidate the session: the byte position is lost. }
+procedure TPgsqlDriverSession.RunControl(const ASql, AWhat,
+  AWantTag: string; ADeadlineMs: Int64; out ASent: Boolean);
+var
+  Pump: TPgsqlTxPump;
+  Reader: TPgsqlReader;
+  Msg: TPgsqlOwnedMessage;
+  Started: Boolean;
+begin
+  ASent := False;
+  if FDiscarded then
+    raise FailState(AWhat, 'PostgreSQL driver session is discarded',
+      sdRetire);
+  Pump := TPgsqlTxPump.Create();
+  Reader := TPgsqlReader.Create();
+  Started := False;
+  try
+    try
+      try
+        FSession.BeginExecution();
+      except
+        on E: Exception do
+          raise MapError(E, AWhat);
+      end;
+      Started := True;
+      FSession.SendBatch(PgsqlBuildSimpleQuery(ASql), ADeadlineMs);
+      ASent := True;
+      while not Pump.Done do
+      begin
+        Msg := FSession.RecvFrame(Reader, ADeadlineMs, 'tx-control');
+        try
+          Pump.Feed(Msg.Encode());
+        finally
+          Msg.Free();
+        end;
+        while (not Pump.Done) and Pump.Step() do
+        begin
+        end;
+      end;
+      FSession.NoteReadyStatus(
+        PgsqlReadyStatusByte(Pump.Outcome.ReadyStatus));
+      FTracker.Sync(Pump.Outcome.ReadyStatus);
+      { Server refusals surface here, after the sync: an ErrorResponse
+        carries no CommandComplete tag, so the tag and row checks below
+        only constrain the success path. }
+      Pump.Check();
+      PgsqlRequireNoRows(Pump.Outcome, AWhat);
+      if (not Pump.Outcome.HasTag) or
+        (Pump.Outcome.Tag.Tag <> AWantTag) then
+        raise EPgsqlTxError.Create('PostgreSQL ' + AWhat +
+          ': unexpected command tag');
+    except
+      on E: EPgsqlTxError do
+      begin
+        FSession.Invalidate();
+        raise;
+      end;
+      on E: EPgsqlFrameError do
+      begin
+        FSession.Invalidate();
+        raise;
+      end;
+      on E: EPgsqlExtendedError do
+      begin
+        FSession.Invalidate();
+        raise;
+      end;
+    end;
+  finally
+    if Started then
+    begin
+      try
+        FSession.EndExecution();
+      except
+        on E: Exception do
+          ;
+      end;
+    end;
+    Pump.Free();
+    Reader.Free();
+  end;
+end;
+
+{ Map a control-verb failure with a known outcome: pre-send expiry is
+  usable (nothing transmitted); everything else rides the shared
+  contract (server refusals stay usable unless connection-class, loss
+  and framing retire). EFiberCancelled never reaches here. }
+function TPgsqlDriverSession.MapControlError(E: Exception;
+  ASent: Boolean; const AWhat: string): Exception;
+begin
+  if E is ESqlError then
+  begin
+    Result := E;
+    Exit;
+  end;
+  if (E is EPgsqlTimeout) and (not ASent) and FSession.IsOpen() then
+  begin
+    Result := ControlTimeoutUsable(AWhat);
+    Exit;
+  end;
+  Result := MapError(E, AWhat);
+end;
+
+{ Map a COMMIT failure onto its verdict (card G10): a server refusal
+  aborted the transaction; a lost acknowledgement is unknown and never
+  reported committed. Pre-send expiry is usable (nothing transmitted).
+  EFiberCancelled never reaches here: the caller records the lost
+  acknowledgement and re-raises the cancel untouched. }
+function TPgsqlDriverSession.MapCommitError(E: Exception;
+  ASent: Boolean): Exception;
+begin
+  if E is ESqlError then
+  begin
+    Result := E;
+    Exit;
+  end;
+  if E is EPgsqlServerError then
+  begin
+    Result := MapError(E, 'commit');
+    Exit;
+  end;
+  if (E is EPgsqlTimeout) and (not ASent) and FSession.IsOpen() then
+  begin
+    Result := ControlTimeoutUsable('commit');
+    Exit;
+  end;
+  Result := ESqlUnknownOutcomeError.Create(
+    'PostgreSQL commit acknowledgement lost (outcome unknown): ' +
+    E.Message, PgsqlDriverName, 'commit', '', 0, sdUnknown);
+end;
+
+{ Convert a client-side transaction guard failure into a usable state
+  error: the session is healthy, nothing was transmitted. }
+function TxGuardUsable(const AWhat, AMsg: string): ESqlStateError;
+begin
+  Result := ESqlStateError.Create('PostgreSQL: ' + AMsg,
+    PgsqlDriverName, AWhat, '', 0, sdUsable);
+end;
+
+function PgsqlIsolationFor(
+  AIsolation: TSqlIsolation): TPgsqlIsolation;
+begin
+  if AIsolation = siRepeatableRead then
+    Result := piRepeatableRead
+  else if AIsolation = siSerializable then
+    Result := piSerializable
+  else
+    Result := piReadCommitted;
+end;
+
 procedure TPgsqlDriverSession.BeginTx(const AOptions: TSqlTxOptions;
   const AOp: TSqlOperation);
+var
+  Opt: TPgsqlTxOptions;
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('begin-tx',
-    'PostgreSQL: transactions arrive with card G10');
+  if FDiscarded then
+    raise FailState('begin-tx', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckBegin();
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('begin-tx', E.Message);
+  end;
+  if AOptions.Isolation = siDriverDefault then
+    Opt := PgsqlDefaultTxOptions()
+  else
+  begin
+    Opt.Isolation := PgsqlIsolationFor(AOptions.Isolation);
+    Opt.ReadOnly := AOptions.ReadOnly;
+    Opt.Deferrable := False;
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlBeginSql(Opt), 'begin-tx', 'BEGIN', Deadline, Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'begin-tx');
+  end;
 end;
 
 procedure TPgsqlDriverSession.CreateSavepoint(const AName: string;
   const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckRecoverable('SAVEPOINT');
+    PgsqlValidateSavepointName(AName);
+    if FTracker.HasSavepoint(AName) then
+      raise EPgsqlTxError.Create(
+        'G10: duplicate savepoint name in active set');
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('savepoint', E.Message);
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlSavepointSql(AName), 'savepoint', 'SAVEPOINT',
+      Deadline, Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'savepoint');
+  end;
+  FTracker.PushSavepoint(AName);
 end;
 
 procedure TPgsqlDriverSession.RollbackToSavepoint(const AName: string;
   const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckControl('ROLLBACK TO SAVEPOINT');
+    PgsqlValidateSavepointName(AName);
+    if not FTracker.HasSavepoint(AName) then
+      raise EPgsqlTxError.Create('G10: unknown savepoint');
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('savepoint', E.Message);
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlRollbackToSql(AName), 'savepoint', 'ROLLBACK',
+      Deadline, Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'savepoint');
+  end;
+  FTracker.RollbackToSavepoint(AName);
 end;
 
 procedure TPgsqlDriverSession.ReleaseSavepoint(const AName: string;
   const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('savepoint',
-    'PostgreSQL: savepoints arrive with card G10');
+  if FDiscarded then
+    raise FailState('savepoint', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckRecoverable('RELEASE');
+    PgsqlValidateSavepointName(AName);
+    if not FTracker.HasSavepoint(AName) then
+      raise EPgsqlTxError.Create('G10: unknown savepoint');
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('savepoint', E.Message);
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlReleaseSql(AName), 'savepoint', 'RELEASE',
+      Deadline, Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'savepoint');
+  end;
+  FTracker.ReleaseSavepoint(AName);
 end;
 
 procedure TPgsqlDriverSession.Commit(const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('commit',
-    'PostgreSQL: transactions arrive with card G10');
+  if FDiscarded then
+    raise FailState('commit', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckControl('COMMIT');
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('commit', E.Message);
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlCommitSql(), 'commit', 'COMMIT', Deadline, Sent);
+  except
+    on E: EFiberCancelled do
+    begin
+      { COMMIT was transmitted and the acknowledgement never arrived:
+        the outcome is unknown even though the cancel propagates.
+        The core reads CommitLostToCancel to report unknown. }
+      FCommitLostToCancel := True;
+      raise;
+    end;
+    on E: Exception do
+      raise MapCommitError(E, Sent);
+  end;
 end;
 
 procedure TPgsqlDriverSession.Rollback(const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
-  raise FailUnsupported('rollback',
-    'PostgreSQL: transactions arrive with card G10');
+  if FDiscarded then
+    raise FailState('rollback', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  SyncTracker();
+  try
+    FTracker.CheckControl('ROLLBACK');
+  except
+    on E: EPgsqlTxError do
+      raise TxGuardUsable('rollback', E.Message);
+  end;
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlRollbackSql(), 'rollback', 'ROLLBACK', Deadline,
+      Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'rollback');
+  end;
 end;
 
 procedure TPgsqlDriverSession.ResetForReuse(const AOp: TSqlOperation);
+var
+  Sent: Boolean;
+  Deadline: Int64;
 begin
   if FDiscarded then
     raise FailState('reset', 'PostgreSQL driver session is discarded',
+      sdRetire);
+  if FCommitLostToCancel then
+    raise FailState('reset',
+      'PostgreSQL: commit outcome unknown, session retired',
       sdRetire);
   if FSession.ExecutionActive() then
     raise FailState('reset',
@@ -1554,13 +1929,34 @@ begin
   if not FSession.IsOpen() then
     raise FailState('reset', 'PostgreSQL session is not open',
       sdRetire);
-  if FSession.ReadyStatus() = rsFailedTransaction then
+  SyncTracker();
+  if FTracker.Failed() then
     raise FailState('reset',
-      'PostgreSQL: transaction aborted (card G10 recovers it)',
+      'PostgreSQL: transaction aborted (roll back first)',
       sdRetire);
-  if FSession.ReadyStatus() = rsInTransaction then
+  if FTracker.InTransaction() then
     raise FailState('reset',
       'PostgreSQL: explicit transaction still open', sdRetire);
+  Deadline := OpDeadlineMs(AOp);
+  try
+    RunControl(PgsqlSessionResetSql, 'reset', 'DISCARD ALL', Deadline,
+      Sent);
+  except
+    on E: EFiberCancelled do
+      raise;
+    on E: Exception do
+      raise MapControlError(E, Sent, 'reset');
+  end;
+  { DISCARD ALL deallocated every server-side plan: the prepare cache
+    holds dead statement names until it is reset. Same backend, so the
+    generation is unchanged. }
+  FSession.ResetPrepareCache();
+  FTracker.Reset();
+end;
+
+function TPgsqlDriverSession.CommitLostToCancel: Boolean;
+begin
+  Result := FCommitLostToCancel;
 end;
 
 procedure TPgsqlDriverSession.Discard;
