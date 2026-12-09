@@ -196,10 +196,14 @@ PB="$PB" BLAISE="$BLAISE" PSQL="$PSQL" \
 ----
 
 Final revision pair (core `sql/integration` `fff0338`, driver
-`sql/integration` at the Z3 merge `3ab1cab` plus the Z3-BENCH merge,
-Blaise `v0.17.0-SNAPSHOT` branch-built,
+`sql/integration` merge `02fd4d4` — parents Z3 `3ab1cab` +
+Z3-BENCH `4a649d7` — Blaise `v0.17.0-SNAPSHOT` branch-built,
 PasBuild `1.11.1`, PostgreSQL `18.7` docker): 600-entry INSERT,
 one batch `Exec` vs 600 scalar `Exec` calls on the same server.
+Merge gate: `run_tests.sh` DSN vs `z3pg` all-PASS
+(unit/reference/basic56/consumer/batch49/z2-15/z2consumer/z3-30/
+z3consumer/bench), `run_bench.sh` PASS
+(`batch_ms=38 scalar_ms=631`, observer `600/179700/2000|2599`).
 
 [cols="2,1,1,1,1",options="header"]
 |===
