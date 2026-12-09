@@ -1093,4 +1093,7 @@ begin
   end;
 end;
 
+initialization
+  RegisterTest(TZ2Tests);
+
 end.
