@@ -92,13 +92,19 @@ type
     destructor Destroy; override;
     { Stream one chunk (empty chunks are skipped). Raises ESqlStateError
       when finished (the session is untouched and healthy). }
+    procedure WriteChunk(const AData: string); overload;
     procedure WriteChunk(const AData: string; const AOp: TSqlOperation);
+      overload;
     { Settle with CopyDone and report the affected count. Idempotent:
       a second call returns the stored tag. }
+    function Finish: TSqlCommandResult; overload;
     function Finish(const AOp: TSqlOperation): TSqlCommandResult;
+      overload;
     { Settle with CopyFail and raise the server error. Quiet when the
       execution already finished. }
+    procedure AbortCopy(const AReason: string); overload;
     procedure AbortCopy(const AReason: string; const AOp: TSqlOperation);
+      overload;
     function IsFinished: Boolean;
   end;
 
@@ -357,27 +363,35 @@ type
       input or bind-count mismatch. Rejects column-bearing statements
       (use QueryNative); reports the affected count. }
     function ExecNative(const ASql: string;
+      const AArgs: array of TSqlValue): TSqlCommandResult; overload;
+    function ExecNative(const ASql: string;
       const AArgs: array of TSqlValue;
-      const AOp: TSqlOperation): TSqlCommandResult;
+      const AOp: TSqlOperation): TSqlCommandResult; overload;
     { Stream unchanged SQL with positional values. The returned cursor
       is single-use: Fetch/Value, then Finish. Empty (NoData) input
       yields a valid empty cursor. }
     function QueryNative(const ASql: string;
+      const AArgs: array of TSqlValue): TSqlDriverCursor; overload;
+    function QueryNative(const ASql: string;
       const AArgs: array of TSqlValue;
-      const AOp: TSqlOperation): TSqlDriverCursor;
+      const AOp: TSqlOperation): TSqlDriverCursor; overload;
     { Explicit native transaction on this session. Only one may be
       active; CommitTx/RollbackTx without BeginTx raise. }
-    procedure BeginTx(const AOp: TSqlOperation);
-    procedure CommitTx(const AOp: TSqlOperation);
-    procedure RollbackTx(const AOp: TSqlOperation);
+    procedure BeginTx; overload;
+    procedure BeginTx(const AOp: TSqlOperation); overload;
+    procedure CommitTx; overload;
+    procedure CommitTx(const AOp: TSqlOperation); overload;
+    procedure RollbackTx; overload;
+    procedure RollbackTx(const AOp: TSqlOperation); overload;
     function TxActive: Boolean;
     { Start a streaming COPY FROM STDIN on this session. The returned
       handle is single-use: WriteChunk chunks, then Finish or AbortCopy.
       The COPY runs inside the native transaction when one is active.
       Raises ESqlBindingError before touching the wire when the
       statement is not a parameter-free single COPY ... FROM STDIN. }
+    function BeginCopyIn(const ASql: string): TPgCopyIn; overload;
     function BeginCopyIn(const ASql: string;
-      const AOp: TSqlOperation): TPgCopyIn;
+      const AOp: TSqlOperation): TPgCopyIn; overload;
   end;
 
   { Capability factory minting TPgNativeCommands on the checkout's
@@ -2590,6 +2604,11 @@ begin
     raise FailState(AOp, 'PostgreSQL: COPY writer is gone', sdRetire);
 end;
 
+procedure TPgCopyIn.WriteChunk(const AData: string);
+begin
+  WriteChunk(AData, SqlNoDeadline());
+end;
+
 procedure TPgCopyIn.WriteChunk(const AData: string;
   const AOp: TSqlOperation);
 begin
@@ -2603,6 +2622,11 @@ begin
     on E: Exception do
       raise MapError(E, 'copy-write');
   end;
+end;
+
+function TPgCopyIn.Finish: TSqlCommandResult;
+begin
+  Result := Finish(SqlNoDeadline());
 end;
 
 function TPgCopyIn.Finish(const AOp: TSqlOperation): TSqlCommandResult;
@@ -2624,6 +2648,11 @@ begin
     Result.HasRowsAffected := True;
     Result.RowsAffected := Tag.Rows;
   end;
+end;
+
+procedure TPgCopyIn.AbortCopy(const AReason: string);
+begin
+  AbortCopy(AReason, SqlNoDeadline());
 end;
 
 procedure TPgCopyIn.AbortCopy(const AReason: string;
@@ -2739,6 +2768,12 @@ begin
 end;
 
 function TPgNativeCommands.ExecNative(const ASql: string;
+  const AArgs: array of TSqlValue): TSqlCommandResult;
+begin
+  Result := ExecNative(ASql, AArgs, SqlNoDeadline());
+end;
+
+function TPgNativeCommands.ExecNative(const ASql: string;
   const AArgs: array of TSqlValue;
   const AOp: TSqlOperation): TSqlCommandResult;
 var
@@ -2768,6 +2803,12 @@ begin
 end;
 
 function TPgNativeCommands.QueryNative(const ASql: string;
+  const AArgs: array of TSqlValue): TSqlDriverCursor;
+begin
+  Result := QueryNative(ASql, AArgs, SqlNoDeadline());
+end;
+
+function TPgNativeCommands.QueryNative(const ASql: string;
   const AArgs: array of TSqlValue;
   const AOp: TSqlOperation): TSqlDriverCursor;
 var
@@ -2776,6 +2817,11 @@ var
 begin
   Cur := RunNative(ASql, AArgs, AOp, Tag);
   Result := TPgsqlDriverCursor.Create(Cur);
+end;
+
+procedure TPgNativeCommands.BeginTx;
+begin
+  BeginTx(SqlNoDeadline());
 end;
 
 procedure TPgNativeCommands.BeginTx(const AOp: TSqlOperation);
@@ -2804,6 +2850,11 @@ begin
   FTxActive := True;
 end;
 
+procedure TPgNativeCommands.CommitTx;
+begin
+  CommitTx(SqlNoDeadline());
+end;
+
 procedure TPgNativeCommands.CommitTx(const AOp: TSqlOperation);
 var
   Cur: TPgsqlCursor;
@@ -2825,6 +2876,11 @@ begin
     Cur.Free();
   end;
   FTxActive := False;
+end;
+
+procedure TPgNativeCommands.RollbackTx;
+begin
+  RollbackTx(SqlNoDeadline());
 end;
 
 procedure TPgNativeCommands.RollbackTx(const AOp: TSqlOperation);
@@ -2853,6 +2909,11 @@ end;
 function TPgNativeCommands.TxActive: Boolean;
 begin
   Result := FTxActive;
+end;
+
+function TPgNativeCommands.BeginCopyIn(const ASql: string): TPgCopyIn;
+begin
+  Result := BeginCopyIn(ASql, SqlNoDeadline());
 end;
 
 function TPgNativeCommands.BeginCopyIn(const ASql: string;

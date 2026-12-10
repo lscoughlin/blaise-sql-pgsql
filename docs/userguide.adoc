@@ -177,6 +177,10 @@ Native := PgNativeCommands(Conn);
 Rows := Native.Query('SELECT $1::bigint + $2::bigint', Args, SqlNoDeadline());
 ----
 
+Every native call also has a form without a `TSqlOperation`
+(no deadline): `ExecNative(Sql, Args)`, `QueryNative(Sql, Args)`,
+`BeginTx` / `CommitTx` / `RollbackTx`, `BeginCopyIn(Sql)`, and on
+the COPY handle `WriteChunk(Data)`, `Finish` and `AbortCopy(Why)`.
 Supply one value per native slot in order; repeated `$n` references
 reuse the value. Use `SqlNull` (with a type hint when inference needs
 one) for SQL NULL. Transaction control is still rejected on this
