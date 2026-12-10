@@ -1,0 +1,270 @@
+= blaise-sql-pgsql — user guide
+:toc:
+:toclevels: 3
+
+Using the native PostgreSQL driver from Blaise application code.
+Everything driver-neutral (rows, batches, command sets, transactions,
+arrays, errors) is covered once in the `blaise-sql` user guide; this
+guide covers connecting to PostgreSQL, the supported types, the
+PostgreSQL-only surfaces (native SQL, COPY, batch rewrites) and
+integration testing.
+
+== Build and install
+
+The core must be installed first, at the pinned revision, then this
+driver. The gate uses Blaise v0.17.0-SNAPSHOT with PasBuild 1.11.1;
+the minimum compiler version is 0.16.0.
+
+[source,sh]
+----
+# in the blaise-sql checkout, then here:
+"$PB" install --compiler "$BLAISE"
+"$PB" compile -p release --compiler "$BLAISE"
+"$PB" test --compiler "$BLAISE"
+----
+
+Use `--no-incremental` for gate evidence, in both `-p debug` and
+`-p release`. Keep `target/`, fixtures, database clusters,
+credentials and package caches local to the job directory.
+
+== Connect
+
+Fill a `TPgsqlConnectionParams` record (unit `Pgsql.Proto.Startup`)
+and hand it to the driver connector (unit `Sql.Pgsql`):
+
+[source,pascal]
+----
+var
+  Params: TPgsqlConnectionParams;
+  Connector: TPgsqlDriverConnector;
+  DB: TSqlConnection;
+begin
+  Params.Host := '127.0.0.1';
+  Params.Port := 5432;
+  Params.User := 'app';
+  Params.Password := 'secret';
+  Params.Database := 'appdb';
+  Params.SslMode := smRequire;          // smPrefer | smRequire | smDisable
+  Params.ConnectTimeoutMs := 10000;
+  Params.RequireChannelBinding := False;
+
+  Connector := TPgsqlDriverConnector.Create(Params, nil);
+  DB := SqlConnect(Connector, SqlNoDeadline());
+end;
+----
+
+Authentication is SCRAM-SHA-256 and fails closed; secrets never
+appear in error messages. Prefer/require TLS for anything beyond a
+local scripted peer — `smDisable` exists for tests. Two pools with
+different credentials are just two connectors.
+
+For a pool, pass the same connector to the core:
+
+[source,pascal]
+----
+Options.MaxSessions := 8;
+Pool := TSqlPool.Create(Connector, Options);
+Conn := Pool.Acquire(Op);   // exclusive checkout; Conn.Close returns it
+----
+
+Pooled sessions are reset with `DISCARD ALL` on return. A session
+that cannot be proved clean (late cancel, unread result, unknown
+commit) is retired and replaced, never lent out.
+
+From here the core guide applies verbatim: `DB.Prepare(...)`,
+`Stmt.Bind('name', Value)`, `Stmt.Query()` / `Stmt.Exec()`,
+`for Row in Rows`, transactions, batches and command sets. One
+deadline note: pass explicit operations (`Query(Op)`, `Exec(Op)`)
+when work must finish by a deadline; cancellation of a blocked query
+is delivered to the exact backend and never leaks onto the next
+borrower.
+
+== Supported types
+
+Binary in both directions unless noted:
+
+* *Scalars:* `bool`, `int2/int4/int8` (range-checked), `uint64`
+  (via `numeric`), `float4/float8`, `text/varchar/char`, `bytea`,
+  `uuid`.
+* *Rich:* exact `numeric` (scale preserved), `date` (including
+  infinity), `time`, `timestamp(6)` (civil), `timestamptz(6)`
+  (the same instant reads identically under any session time zone;
+  no original offset on read), fixed `interval`, `json/jsonb`,
+  `xml`.
+* *Arrays:* one-dimensional typed reads, plus full binary round
+  trips (element OID and bounds preserved) for `int8[]`, `uuid[]`,
+  `numeric[]`, `text[]` (commas, quotes, Unicode, literal `NULL`),
+  `bool[]`, `float[]`, `int2/int4[]`. Empty array is distinct from
+  SQL NULL; NULL elements, non-1 lower bounds and multidimensional
+  payloads round-trip through driver values. Ragged arrays and
+  unknown element conversions raise before the wire.
+
+Temporal limits: bind instants at microsecond precision or better —
+a sub-microsecond remainder raises during encoding, before anything
+is sent (a server-side cast still applies the server's rounding).
+Reading PostgreSQL infinity or `24:00:00` as a Blaise temporal value
+raises a conversion error. An unknown OID is preserved as an opaque
+payload and raises on conversion rather than guessing.
+
+[source,pascal]
+----
+// UUID bind/read through the normal entry points (name or position)
+Stmt := DB.Prepare('SELECT :u AS u');
+Stmt.Bind(0, U);              // or Stmt.Bind('u', U) with U: TUuid
+Rows := Stmt.Query(SqlNoDeadline());
+// Row.ReadUuid(0, Back) / Row.ReadUuid('u', Back) / Row[0].ReadUuid(Back)
+
+// Array bind through the normal entry points
+Stmt := DB.Prepare('SELECT id FROM orders WHERE id = ANY(:ids::bigint[])');
+SetLength(Ids, 3);
+Ids[0] := 1; Ids[1] := 2; Ids[2] := 3;
+Stmt.Bind(0, Ids);
+Rows := Stmt.Query(SqlNoDeadline());
+----
+
+NOTE: On the tested Blaise builds, allocate dynamic arrays and
+record arrays with `SetLength` and assign elements, then pass the
+variable. Do not pass inline `array of TSqlValue` / `TSqlParam`
+literals to native or one-shot calls.
+
+== Batches and the unnest rewrite
+
+`PrepareBatch` + `AddBatch` + `Exec` (core guide) is the batch API.
+On this driver, eligible queues run as binary `unnest()` executions
+— one `Execute` per chunk of at most 512 entries — and everything
+else keeps scalar executions with identical per-entry results:
+
+* `INSERT` with an explicit target-column list and a single
+  all-parameter `VALUES` tuple.
+* `UPDATE` with all-parameter `SET` assignments and one equality on
+  a proved non-null immutable unique key.
+* `DELETE` with one equality on such a key.
+
+Declined to the scalar path before anything is sent: CTEs, multiple
+commands, `ON CONFLICT`, caller `RETURNING`, `DEFAULT`/expressions,
+`UPDATE FROM`, `DELETE USING`, missing `WHERE`, disjunctions,
+nullable/unproved keys, tenant predicates that would change the
+shape, duplicate batch keys (ordered scalar fallback preserves the
+later value), oversize streamed text/bytea values, and unsupported
+array operators.
+
+Two semantic differences to know before relying on a rewrite:
+statement-level triggers fire once per rewritten statement (not per
+row), and row processing order inside a chunk is unspecified. A
+failed chunk commits nothing within that chunk; earlier chunks may
+already have committed in autocommit — use a transaction for
+atomicity.
+
+== Command sets and savepoints
+
+Core semantics apply unchanged (`DB.CreateCommandSet()`,
+`Tx.CreateCommandSet('name', Op)`). On this driver a named set's
+savepoint is created before the factory returns; a recoverable
+failure rolls back to it, releases it, and leaves the caller
+transaction usable, as demonstrated by the Z3 acceptance lane (a
+batched update failing inside a named set, with earlier caller work
+still committable afterwards).
+
+== Native SQL and COPY
+
+When you need PostgreSQL SQL exactly as written — positional `$n`
+markers, casts, operators — acquire the native handle from a
+checkout or a transaction. Pool callers acquire a checkout first.
+
+[source,pascal]
+----
+Native := PgNativeCommands(Conn);
+Rows := Native.Query('SELECT $1::bigint + $2::bigint', Args, SqlNoDeadline());
+----
+
+Supply one value per native slot in order; repeated `$n` references
+reuse the value. Use `SqlNull` (with a type hint when inference needs
+one) for SQL NULL. Transaction control is still rejected on this
+path, and a handle kept past its owner's close raises instead of
+touching the wire.
+
+Streaming bulk load uses the guarded COPY extension on the same
+handle:
+
+[source,pascal]
+----
+Copy := Native.BeginCopyIn('COPY orders (id, total) FROM STDIN',
+  SqlNoDeadline());
+Copy.WriteChunk(Chunk, SqlNoDeadline());
+Result := Copy.Finish(SqlNoDeadline());  // reports the COPY n count
+----
+
+Only `COPY … FROM STDIN` (text or binary, no parameters) is
+supported; abort with `AbortCopy` to settle via `CopyFail`. `COPY
+TO` and file/program COPY are rejected.
+
+== Errors to expect
+
+Server errors arrive typed with SQLSTATE preserved. Expect, in
+particular: conversion errors (wrong kind, out-of-range, unknown
+OID), binding errors (missing/extra names, unfinished batch entry),
+state errors (busy session, stale handle, closed owner), unsupported
+features (a context this driver declines), and deadline/cancellation
+(`EFiberCancelled`, distinct from a timeout). A lost commit
+acknowledgement reports an unknown outcome and retires the session —
+surface it; do not retry as if nothing happened.
+
+== Integration testing
+
+`tests/integration/run_tests.sh` is the stable entry point. It
+brings up an isolated PostgreSQL server per run (temporary cluster,
+private socket directory, free loopback port), loads the SCRAM + TLS
+lane, applies fixture migrations and psql reference checks with
+`ON_ERROR_STOP`, then runs the live lanes:
+
+[source,sh]
+----
+PB="$PB" BLAISE="$BLAISE" PG_BINDIR="$(pg_config --bindir)" \
+  bash tests/integration/run_tests.sh
+----
+
+Lane flags: `SKIP_UNIT=1`, `SKIP_BASIC=1`, `SKIP_BATCH=1`,
+`SKIP_Z2=1`, `SKIP_Z3=1`; `PB_TEST_ARGS` carries extra pasbuild
+flags; `KEEP_WORK=1` retains the cluster on failure (logs under
+`target/integration`). An explicitly dedicated test DSN is accepted
+instead (`PG_TEST_DSN` plus a `PSQL` wrapper and a preset
+`BLAISE_PGSQL_*` environment) provided it already enforces the
+SCRAM + TLS lane.
+
+The lanes cover: Z1 basic queries and the clean consumer diffed
+against psql, U5 batch rewrites (chunk boundaries, later-chunk
+failures, scalar equivalence), Z2 transactions/concurrency with psql
+observers, and Z3 final acceptance (named-set recovery, COPY,
+benchmarks). Deterministic batch-vs-scalar timing lives in
+`tests/bench/` (`run_bench.sh`); see the README's benchmark section
+for the current gate numbers and how they were measured.
+
+Live test programs read their connection from the environment:
+`BLAISE_PGSQL_HOST`, `BLAISE_PGSQL_PORT`, `BLAISE_PGSQL_USER`,
+`BLAISE_PGSQL_PASSWORD`, `BLAISE_PGSQL_DB` (with local defaults).
+Never commit credentials or clusters.
+
+== Configuration and pool sets (Sql.Pgsql.Config)
+
+Linking `Sql.Pgsql` registers this driver for `type = "postgres"`
+(alias `pgsql`) automatically — no application registration call:
+
+[source,pascal]
+----
+Config := SqlReadConfiguration('app.toml');
+Set_ := TPgsqlConfiguration(Config).CreatePoolSet();
+Pool := Set_['primary_db'];   // TSqlPool; Set_.Pool('name') raises with names
+----
+
+Keys per section: `host`, `port` (default 5432), `database`,
+`username`, `password`, `ssl_mode`
+(`disable|allow|prefer|require|verify-ca|verify-full`, default
+`prefer`), `connect_timeout_ms`, `require_channel_binding`, plus
+the core keys `type`, `max_connections`,
+`named_variable_pattern`. Unknown keys and bad values raise naming
+key and section; `ssl_mode` never silently downgrades.
+`TPgsqlConfiguration(Config).Params('primary_db')` returns typed
+`TPgsqlConnectionParams` without building pools. A pool set owns
+its pools: freeing the set closes them all, and no socket opens
+until the first `Acquire`. See
+`tests/integration/config/consumer` for the clean-consumer form.

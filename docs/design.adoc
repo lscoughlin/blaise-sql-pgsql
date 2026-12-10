@@ -1,0 +1,253 @@
+= blaise-sql-pgsql — design
+:toc:
+:toclevels: 3
+
+Native Blaise PostgreSQL frontend: protocol 3.0 over TCP/TLS, SCRAM
+authentication, binary extended-query execution, OID-dispatched
+codecs, first-class binary arrays and `unnest()` batch rewrites —
+all behind the driver-neutral contracts of `blaise-sql`. This
+document is self-contained and follows the implemented code in
+`src/main/pascal/` and in the `blaise-sql` units it builds on.
+
+== Position in the stack
+
+The driver implements the `Sql.Driver` hooks and nothing above them:
+
+[source]
+----
+Application            Sql.Client / Sql.Pool / Sql.Observability (blaise-sql)
+Driver contract        Sql.Driver: TSqlConnector / TSqlDriverSession / TSqlDriverCursor
+This driver            Sql.Pgsql: TPgsqlDriverConnector, TPgsqlDriverSession,
+                       TPgsqlDriverCursor, TPgNativeCommands, TPgCopyIn
+Protocol (internal)    Pgsql.Session / Pgsql.Cursor / Pgsql.Extended /
+                       Pgsql.Transactions / Pgsql.Cancel / Pgsql.Copy
+Codecs                 Pgsql.Codecs.Scalar / .Rich / .Arrays, Pgsql.Placeholders
+Foundation             Pgsql.Connection / Pgsql.Transport(.Tls) / Pgsql.Auth /
+                       Pgsql.Startup, Pgsql.Proto.* (wire, messages, OIDs)
+----
+
+`Pgsql.Proto.*` and the codec units import no `Sql.*` unit, so frame
+and codec tests run without the core. `Sql.Pgsql` is the only unit
+that joins the two worlds. PostgreSQL-specific shapes, OIDs and SQL
+rewrite rules never leak into the core.
+
+== Wire protocol
+
+* PostgreSQL frontend/backend protocol 3.0, extended query only for
+  supported work: Parse / Describe(statement) / Bind /
+  Describe(portal) / Execute / Sync, with binary format code 1 for
+  parameters and results. Frontend frames are built as one batch
+  (`PgsqlBuildExtendedBatch`); on a prepare-cache hit the Parse and
+  Describe(statement) frames are omitted.
+* A bounded incremental reader tolerates frames split at any byte or
+  coalesced into one read; lengths are checked before allocation, and
+  large Bind/DataRow fields stream through incremental field
+  primitives so one field can exceed the frame buffer.
+* A physical-session prepare cache is keyed by SQL, type signature
+  and relevant session settings, and is invalidated on reset,
+  reconnect and schema errors. After an `ErrorResponse` the pump
+  drains to Sync / `ReadyForQuery` or the session is discarded.
+  Post-send failures are reported without automatic replay.
+* Transport (`Pgsql.Transport`, `Pgsql.Transport.Tls`) performs
+  caller-aware exact reads/writes with connect deadlines. The
+  `SSLRequest` probe and the TLS handshake run on the same connected
+  socket with peer and hostname verification. Exactly one operation
+  owns a connection's reader/writer at a time; a second owner raises
+  instead of interleaving frames.
+* Startup (`Pgsql.Startup`, `Pgsql.Connection`) negotiates UTF-8,
+  collects notices and `ParameterStatus`, captures `BackendKeyData`
+  (the PID/secret the cancel path keys off) and tracks
+  `ReadyForQuery` transaction status (idle / in-transaction /
+  failed). Partial startup and EOF preserve a progress snapshot for
+  diagnostics.
+
+== Authentication and TLS policy
+
+* SCRAM-SHA-256 only, fail-closed: client/server nonce checks,
+  iteration bounds, strict field parsing and verification of the
+  server-final signature. A wrong nonce or signature yields no
+  session, never a downgrade. Secrets are zeroed (`PgsqlWipe`) and
+  never appear in errors or traces.
+* Password preparation is fail-closed until SASLprep lands: a
+  password containing non-ASCII bytes is rejected explicitly.
+* TLS modes: `smPrefer` upgrades when offered, `smRequire` demands
+  TLS, `smDisable` stays plaintext (scripted peers and cancel suites
+  only). Channel binding is honoured only when the TLS provider
+  supplies verified binding data; `SCRAM-SHA-256-PLUS` and a required
+  binding policy without such data fail explicitly.
+
+== Placeholders
+
+`Pgsql.Placeholders` tokenises the PostgreSQL dialect into literal
+spans and typed marker occurrences. Distinct markers get zero-based
+ordinals in first-use order and render as `$1`, `$2`, …; a repeated
+marker reuses its slot. All three `TSqlNamedVariablePattern`
+spellings are recognised in parameter positions only — casts,
+dollar-quoted bodies, quoted identifiers, comments and operators
+such as `@>` are never markers. Mixed native and shared markers in
+binding positions are rejected. The translation cache key includes
+lexical settings and the captured pattern, never parameter values.
+The native capability path bypasses translation entirely. The same
+token stream feeds transaction-control classification and batch
+shape recognition.
+
+== Type codecs
+
+OID-dispatched, binary both ways, dispatched once for scalars,
+rich types and array elements (no second codec layer):
+
+[cols="1,3",options="header"]
+|===
+|Group |Mapping
+
+|Scalar
+|`bool`, `int2/int4/int8` (range-checked), `float4/float8`,
+`text/varchar/char` (UTF-8), `bytea`, `uuid`. `uint64` beyond `int8`
+travels via exact `numeric` or raises a range error — never a wrap.
+
+|Rich
+|Exact `numeric` (base-10000 digits; sign, weight and declared scale
+preserved; NaN and infinities round-trip; `Float64` is never an
+intermediary), `date` (including infinity handling), `time`,
+`timestamp(6)` as civil `TDateTime`, `timestamptz(6)` as a UTC
+`TInstant` with no original offset on read, fixed `interval` as
+`TDuration` (calendar fields on read raise), `json`/`jsonb` (format
+version checked) and `xml`. Epoch/unit conversion is checked before
+narrowing: sub-microsecond binds, unrepresentable reads,
+PostgreSQL's `24:00:00` and out-of-range instants raise before or
+instead of producing a value.
+
+|Arrays
+|Binary `ArrayType` payloads: dimension count, NULL flag, element
+OID, per-dimension lengths/lower bounds, length-prefixed elements
+(`-1` = NULL element). Empty array (12-byte header) is distinct from
+SQL NULL (field length `-1`). Reads preserve NULL elements, non-1
+lower bounds and multidimensional shapes through driver-specific
+values; typed core reads accept the canonical one-dimensional
+shape. Blaise element 0 is PostgreSQL subscript 1.
+|===
+
+Unknown OIDs are preserved as opaque bounded payloads
+(`TPgsqlUnknownPayload`) and raise on conversion instead of guessing.
+Every decoder raises on truncation or impossible lengths — never a
+partial value.
+
+== Sessions, cursors and transactions
+
+* `TPgsqlDriverSession.BindCommand` lexes with the session's
+  captured pattern, orders binds with core `SqlOrderBinds` semantics
+  and encodes them to OID-tagged binary bytes. `Exec` runs one
+  execution to `ReadyForQuery`; `OpenCursor` streams.
+* `TPgsqlCursor` requires `RowDescription` before the first fetch
+  (even for an empty result), publishes rows as they arrive — the
+  first row is available before the result is fully buffered — and
+  completes large fields into a cursor-owned spool before publishing,
+  so open readers survive pool reuse. One active reader per session;
+  abandonment drains with a byte cap, past which the session
+  invalidates. A retained server failure surfaces typed
+  (`EPgsqlServerError`, SQLSTATE preserved) at `Finish` and at the
+  exhausting fetch.
+* Result-shape discipline: `Exec` over a row-bearing statement
+  raises (use `Query`); `Query` over `NoData` returns a valid empty
+  set. An unknown affected count is distinct from zero.
+* Transactions (`Pgsql.Transactions`) map isolation/read-only
+  options onto `BEGIN/COMMIT/ROLLBACK` and savepoint verbs, quoting
+  names losslessly and validating identifier limits and live-name
+  collisions before submission. Caller-issued transaction or
+  savepoint control — including aliases such as `END` and `ABORT` —
+  is rejected on every SQL path before submission. Reset outside a
+  transaction runs `DISCARD ALL`, restoring the pool baseline and
+  invalidating prepared handles; a session that cannot be restored
+  is replaced, not reused.
+* Cancellation (`Pgsql.Cancel`) sends a protocol-3.0 `CancelRequest`
+  over a *new* connection keyed by the exact backend PID/secret; its
+  socket close is transport completion only. Reuse is gated on the
+  original operation reaching `ReadyForQuery` *and* the cancel
+  handling completing; otherwise the session retires. PID 0 is
+  refused before dialling. `EFiberCancelled` stays distinct from
+  deadline expiry, and cancel cleanup performs no parking operation,
+  so it is safe inside bounded `NonCancellable` cleanup. A one-slot
+  pool therefore never lends a session a late cancel or unread
+  result can still affect.
+
+== Native commands and COPY
+
+`TPgNativeCommands` is the guarded capability minted by
+`PgNativeCommands(Connection)` and `PgNativeCommands(Transaction)`:
+unchanged positional SQL (`$1` = `AArgs[0]`) on the same session,
+under the same generation, busy, transaction and cancellation rules
+as prepared work. A handle retained past its owner's close raises
+`ESqlStateError` without touching the wire.
+
+`TPgCopyIn` is the one guarded extension: a single parameter-free
+`COPY … FROM STDIN` (text or binary), streamed `WriteChunk` frames,
+`Finish` reporting the `COPY n` count, `AbortCopy` settling with
+`CopyFail`. The writer holds the session operation throughout, so
+concurrent execution on that session is busy. `COPY TO` and
+file/program COPY are rejected; further COPY modes are separate API
+work, not flags on this handle.
+
+== Batch rewrites via unnest
+
+Eligible `PrepareBatch` queues execute as binary-array `unnest()`
+statements; everything else declines *before any wire submission*
+and the core runs ordered scalar executions with identical
+per-entry results. A post-send failure raises with no fallback.
+
+[cols="1,3",options="header"]
+|===
+|Shape |Rewrite
+
+|INSERT
+|Explicit target-column list and one all-parameter `VALUES` tuple →
+`INSERT … SELECT FROM unnest($1::T[], …)` with one binary array per
+target column.
+
+|UPDATE
+|All-parameter `SET` assignments plus one equality on a proved key →
+`UPDATE … FROM unnest(…) WITH ORDINALITY`; matched slots report 1.
+
+|DELETE
+|One equality on a proved key → `DELETE … USING unnest(…) WITH
+ORDINALITY`; matched slots report 1, absent keys report 0.
+|===
+
+Key proof (`Pgsql.Batch.Keys`) is catalog-backed and never assumed:
+a single-column primary-key or unique constraint, `NOT NULL`,
+non-generated, `int8` or `uuid`, on a rule/trigger-free table, with
+distinct non-NULL typed keys across the whole batch. Duplicate or
+NULL keys decline the whole batch to the scalar fallback (which
+preserves the later value). Declined before submission: CTEs,
+multiple commands, `ON CONFLICT`, caller `RETURNING`,
+`DEFAULT`/expressions, `UPDATE FROM`, `DELETE USING`, missing
+`WHERE`, disjunctions or extra tenant predicates, nullable or
+unproved keys, oversize streamed values, and unsupported array
+operators (never silently re-expressed).
+
+Execution (`Pgsql.Batch.Execute`) chunks at at most 512 entries and
+a bounded estimated payload per chunk, encoding exactly one
+Parse+Bind per chunk with format code 1 and one binary array per
+target column. Per-entry results follow insertion order across
+chunks — returned keys/ordinals are mapped to input slots, never
+taken in server return order. Statement-level triggers fire once
+per rewritten statement, and row-processing order within a chunk is
+unspecified; callers needing per-row trigger semantics should not
+rely on the rewrite.
+
+== Observability and limits
+
+The driver adds no observation of its own; observed pools and
+connections from `Sql.Observability` wrap it unchanged. Statement
+handles, codecs and the prepare cache are per physical session, so
+ABI-sensitive wire and endianness behaviour must be exercised on at
+least one other supported native target before that target is
+claimed (record OS, CPU and Blaise backend with every benchmark).
+
+== Status
+
+The PostgreSQL-tested application API is frozen for this release.
+The driver-author session and cursor contracts stay provisional
+pending a second real driver; future Firebird, MySQL and SQL Server
+drivers reuse the same core contracts and fixture matrix. See
+link:userguide.adoc[the user guide] for worked usage, types and
+integration testing.

@@ -6,6 +6,13 @@ path) over the public `blaise-sql` core contracts: sessions, pooled
 leases, prepared statements, queued batches, command sets with
 savepoints, and one guarded COPY extension.
 
+* link:docs/design.adoc[Design] — wire protocol, auth, codecs,
+  sessions, cancellation and the `unnest()` batch rewrites.
+* link:docs/userguide.adoc[User guide] — connecting, supported types,
+  native SQL, COPY, batch eligibility and integration testing.
+* The driver-neutral API is documented in `blaise-sql`
+  (`docs/design.adoc`, `docs/userguide.adoc` there).
+
 == Build and test
 
 The toolchain owner pins the compiler. The current gate uses Blaise
