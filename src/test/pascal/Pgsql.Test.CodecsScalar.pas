@@ -1,10 +1,10 @@
-{ PostgreSQL wire driver — G5 scalar codec tests (Pgsql.Codecs.Scalar).
+{ PostgreSQL wire driver — scalar codec tests.
 
   Known binary payloads (negative integers, empty vs NULL, UTF-8,
   UUID goldens), invalid lengths, out-of-range conversions and an
   unsupported type. Bound values are compared against SQL literals and
   server-generated values are decoded independently (hand-derived
-  goldens, plus a COPY-binary live check in the operator runbook). }
+  goldens, plus a COPY-binary live check in operator procedures). }
 
 unit Pgsql.Test.CodecsScalar;
 

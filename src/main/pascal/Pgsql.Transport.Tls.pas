@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — same-socket TLS upgrade (card G2 supplement:
-  Pgsql.Transport.Tls).
+{ PostgreSQL wire driver — same-socket TLS upgrade.
 
   Completes the plaintext-to-TLS path Pgsql.Transport negotiates: after
   PgsqlNegotiateTls reports snTls, PgsqlUpgradeToTls performs the client
@@ -22,7 +21,9 @@
   This unit binds OpenSSL at RUNTIME (dlopen, never a load-time dependency:
   see Net.Tls.Provider), so importing it never changes the link closure —
   but a handshake needs OpenSSL 3 on the machine, and callers handle
-  ETlsUnavailable/EPgsqlTlsError accordingly. }
+  ETlsUnavailable/EPgsqlTlsError accordingly. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Transport.Tls;
 

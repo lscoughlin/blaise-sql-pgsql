@@ -1,15 +1,16 @@
-{ Z3 bench consumer (card Z3).
+{ PostgreSQL performance and capability benchmark consumer.
 
-  Performance and capabilities evidence through the public entry
-  points: warm scalar vs UNNEST batch throughput on the same table,
-  a wide row with one accessed column, a million-row streaming scan
-  that frees every row, and a guarded COPY load. Prints one Z3 bench
-  line per measurement with versions. The harness requires the tokens
-  (timings vary run to run); any failed proof prints Z3 FAIL and exits
-  nonzero.
+  Performance and capabilities evidence through the public entry points: warm
+  scalar vs UNNEST batch throughput on the same table, a wide row with one
+  accessed column, a million-row streaming scan that frees every row, and a
+  guarded COPY load. Prints one public-facade acceptance bench line per
+  measurement with versions. The harness requires the tokens (timings vary run
+  to run); any failed proof reports failure and exits nonzero.
 
-  Connection from the environment (same names as the Z1 consumer):
-  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
+  Connection from the environment (same names as the basic live consumer):
+  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. 
+
+  Design context: docs/design.adoc in this repository. }
 
 program Z3Bench;
 

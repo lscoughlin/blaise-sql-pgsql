@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — named placeholder translation (card G4).
+{ PostgreSQL wire driver — named placeholder translation.
   Tokenize the PostgreSQL dialect, produce untouched literal spans plus typed
   named occurrences, assign zero-based ordinals to distinct markers in
   first-use order, and render logical slots as PostgreSQL $n markers.
@@ -14,10 +14,12 @@
   rejected as mixed. '$' starting '$tag$' or '$$' opens a dollar-quoted
   string when the closing tag exists, otherwise it stays literal text.
 
-  The translation cache is keyed by (SQL text, pattern, lexical settings).
-  The token list is exposed for U2/U3 shape analysis; the classifier helpers
-  (transaction control, command count, rewrite candidacy) share the renderer
-  fixtures so classification and rendering can never disagree. }
+  The translation cache is keyed by (SQL text, pattern, lexical settings). The
+  token list is exposed for batch-shape and rewrite analysis; the classifier
+  helpers (transaction control, command count, rewrite candidacy) share the
+  renderer fixtures so classification and rendering can never disagree.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Placeholders;
 

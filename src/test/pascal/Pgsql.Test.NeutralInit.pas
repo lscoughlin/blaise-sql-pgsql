@@ -1,5 +1,5 @@
 {
-  Driver-neutral initialization (lsc/plan/sql-fix, P1 acceptance).
+  Driver-neutral initialization through core APIs only.
 
   This unit deliberately imports no PostgreSQL configuration type:
   no TPgsqlConfiguration, no TPoolSet, no TPgsqlConnectionParams and

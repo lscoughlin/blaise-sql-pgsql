@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G11 cancellation tests (Pgsql.Cancel).
+{ PostgreSQL wire driver — cancellation tests.
 
   Scripted coverage (no live server): CancelRequest byte goldens and
   identity validation, send-over-separate-connection with close-only

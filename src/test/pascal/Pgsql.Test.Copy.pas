@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G12 COPY FROM STDIN tests (Pgsql.Copy).
+{ PostgreSQL wire driver — COPY FROM STDIN tests.
 
   Scripted-transcript coverage (no live server): CopyInResponse golden
   decoding and rejection, the caller-SQL gate (transaction control,
@@ -10,8 +10,8 @@
   inert owner cancel, notice retention, and the native-handle lease
   (stale after close, write-after-finish, busy-at-driver-level).
 
-  The live lane runs the card acceptance against PostgreSQL 18 when
-  BLAISE_PGSQL_LIVE=1 (same variables as the G7 live test): two text
+  The live lane runs the live acceptance behavior against PostgreSQL 18 when
+  BLAISE_PGSQL_LIVE=1 (same live-test environment variables): two text
   chunks commit with row count and readable data, a failed source
   aborts with CopyFail and the session rolls back and reuses, a
   lock-blocked COPY is cancelled server-side with 57014 and the same

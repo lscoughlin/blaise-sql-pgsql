@@ -1,22 +1,20 @@
-{ Z3 deterministic bench consumer (card Z3-BENCH, relocated from
-  tests/bench/consumer by the Z3+Z3-BENCH merge: that path now holds
-  the Z3 capability consumer wired into run_tests.sh).
+{ PostgreSQL deterministic batch benchmark consumer.
 
-  An independent program: it imports only the installed units
-  (Sql.Client, Sql.Types, Sql.Pgsql plus the driver's public clock and
-  connection-parameter units) and connects through the native
-  connector. It inserts the same 600 rows twice into its own table:
-  once through a single PrepareBatch queue (one B.Exec call; the
-  driver owns the queue and executes one binary-array chunk at a time,
-  at most 512 entries per chunk) and once through 600 scalar
-  Conn.Exec calls. After each phase it reads count(*) and sum(total)
-  back through the driver and prints one deterministic `Z3 bench`
-  line per fact; the bench harness diffs those lines and records the
-  single timing line separately. An independent psql observer checks
-  the final table state.
+  An independent program: it imports only the installed units (Sql.Client,
+  Sql.Types, Sql.Pgsql plus the driver's public clock and connection-parameter
+  units) and connects through the native connector. It inserts the same 600
+  rows twice into its own table: once through a single PrepareBatch queue (one
+  B.Exec call; the driver owns the queue and executes one binary-array chunk at
+  a time, at most 512 entries per chunk) and once through 600 scalar Conn.Exec
+  calls. After each phase it reads count(*) and sum(total) back through the
+  driver and prints one deterministic bench line per fact; the bench harness
+  diffs those lines and records the single timing line separately. An
+  independent psql observer checks the final table state.
 
   Connection from the environment (same names as the live suites):
-  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
+  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. 
+
+  Design context: docs/design.adoc in this repository. }
 
 program Z3Bench;
 

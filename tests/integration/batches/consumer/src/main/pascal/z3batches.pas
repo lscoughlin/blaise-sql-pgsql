@@ -1,13 +1,14 @@
-{ Z3 batches consumer (card Z3).
+{ PostgreSQL batch public-API consumer.
 
-  Final acceptance through the public entry points and prints one
-  deterministic Z3 line per proof. The integration harness diffs the
-  lines against static expected output and verifies the final server
-  state independently with psql. Any failed proof prints Z3 FAIL and
-  exits nonzero.
+  Final acceptance through the public entry points and prints one deterministic
+  proof line. The integration harness diffs the lines against static expected
+  output and verifies the final server state independently with psql. Any
+  failed proof reports failure and exits nonzero.
 
-  Connection from the environment (same names as the Z1 consumer):
-  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
+  Connection from the environment (same names as the basic live consumer):
+  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. 
+
+  Design context: docs/design.adoc in this repository. }
 
 program Z3Batches;
 

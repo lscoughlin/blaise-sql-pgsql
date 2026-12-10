@@ -1,17 +1,16 @@
-{ PostgreSQL wire driver — public connector facade (card G0 scaffold,
-  G7 session wiring).
+{ PostgreSQL wire driver — low-level connector facade.
 
-  This unit is deliberately separated from Pgsql.Proto.* so frame,
-  transport and codec tests run before K0 (blaise-sql core contracts)
-  merges. It owns the driver's public entry points and nothing else:
+  TPgsqlConnector owns one set of connection parameters and, after
+  Connect, one non-pooled TPgsqlConnection. TCP/TLS startup, authentication,
+  notices, ParameterStatus, BackendKeyData and ReadyForQuery handling are
+  implemented by Pgsql.Connection and Pgsql.Startup.
 
-  - G7 wires Connect/startup/auth onto these parameters through
-    TPgsqlConnection (single active session per connector until pooling
-    in P1 owns multiplexing).
-  - G9 adds the session/cursor and the Sql.Pgsql integration.
-  - The K0 join check (compile this facade against the merged core) runs at
-    the first core/driver join; the facade imports no Sql.* unit until K0
-    freezes those names. }
+  This facade is kept independent of the Sql.* units: protocol, transport
+  and codec code can be tested without the driver-neutral core. The
+  higher-level TPgsqlDriverConnector in Sql.Pgsql adapts physical sessions
+  to the core connector contract, and Sql.Pool provides pooling over it.
+
+  Design context: docs/design.adoc. }
 
 unit Pgsql.Connector;
 

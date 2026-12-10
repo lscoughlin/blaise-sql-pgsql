@@ -1,4 +1,4 @@
-{ Z1 clean consumer (card Z1).
+{ PostgreSQL basic public-API consumer.
 
   A third, independent program: it imports only the installed units
   (Sql.Client, Sql.Pool, Sql.Types, Sql.Pgsql) and connects through the
@@ -6,13 +6,15 @@
   TSqlStatement.Query and nested `for Row in Rows` / `for Value in Row`
   loops with TSqlRow and TSqlValue loop variables, on a direct
   connection and on the registered pool path, plus one native-handle
-  probe. Every probe prints one deterministic `Z1 ...` line; the
+  probe. Every probe prints one deterministic `basic live ...` line; the
   integration harness diffs them against independent psql output, so
   booleans print as true/false (psql text casts) and floats never
   print: equality is decided server-side.
 
   Connection from the environment (same names as the live suites):
-  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
+  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. 
+
+  Design context: docs/design.adoc in this repository. }
 
 program Z1Consumer;
 

@@ -1,8 +1,8 @@
-{ PostgreSQL wire driver — COPY FROM STDIN (card G12: Pgsql.Copy).
+{ PostgreSQL wire driver — COPY FROM STDIN.
 
   One guarded extension end to end: streaming COPY FROM STDIN over an
-  already-authenticated physical session (G7 owns the socket, G9 owns the
-  live session object):
+  already-authenticated physical session (Pgsql.Connection owns the socket;
+  Pgsql.Session owns the live session object):
 
   - Gate: PgsqlCheckCopySql runs PgsqlCheckUserSql first (caller-issued
     transaction/savepoint control and multi-command input are rejected
@@ -32,7 +32,9 @@
   - Destructor: best-effort quiet abort (CopyFail + drain), never raises.
 
   Empty chunks are skipped (no zero-length CopyData on the wire), so a
-  two-chunk stream emits exactly two CopyData frames. }
+  two-chunk stream emits exactly two CopyData frames. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Copy;
 

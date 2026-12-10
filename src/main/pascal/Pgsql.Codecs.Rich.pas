@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — exact rich-type binary codecs (card G6:
-  Pgsql.Codecs.Rich).
+{ PostgreSQL wire driver — exact rich-type binary codecs.
 
   NUMERIC base-10000 digits (sign, weight, dscale preserved — declared
   scale and native identity survive the round-trip), binary date / time /
@@ -13,7 +12,9 @@
   both infinities) round-trip. Float64 is never a decimal intermediary —
   NUMERIC text is built digit by digit. Every element function works on
   the bare value bytes, so the same routines serve future array element
-  codecs. }
+  codecs. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Codecs.Rich;
 

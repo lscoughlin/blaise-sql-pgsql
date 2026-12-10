@@ -1,12 +1,12 @@
-{ PostgreSQL wire driver — streaming cursor (card G9: Pgsql.Cursor).
+{ PostgreSQL wire driver — streaming cursor.
 
-  TPgsqlCursor runs one extended-query execution on a TPgsqlSession and
-  streams DataRow frames on demand with bounded read-ahead: the G8 pump
-  classifies one backend frame per transport read, and newly arrived rows
-  are published as they arrive — the first row is publishable before the
-  execution is fully buffered. Each published row is discarded from the
-  pump, so a streaming scan holds at most its read-ahead bound plus the
-  current row instead of the whole result.
+  TPgsqlCursor runs one extended-query execution on a TPgsqlSession and streams
+  DataRow frames on demand with bounded read-ahead: the extended-query pump
+  classifies one backend frame per transport read, and newly arrived rows are
+  published as they arrive — the first row is publishable before the execution
+  is fully buffered. Each published row is discarded from the pump, so a
+  streaming scan holds at most its read-ahead bound plus the current row
+  instead of the whole result.
 
   RowDescription is required before the first fetch, even for an empty
   result (the pump enforces this at the classifier level). Large fields
@@ -25,7 +25,9 @@
   Finish and on the fetch that exhausts the rows already received
   (delayed error). Transport errors, timeouts, cancellation and
   protocol violations invalidate the session: bytes may be in flight,
-  so race-free reuse can no longer be proved. }
+  so race-free reuse can no longer be proved. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Cursor;
 

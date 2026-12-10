@@ -261,7 +261,7 @@ Keys per section: `host`, `port` (default 5432), `database`,
 (`disable|allow|prefer|require|verify-ca|verify-full`, default
 `prefer`), `connect_timeout_ms`, `require_channel_binding`, plus
 the core keys `type`, `max_connections`,
-`named_variable_pattern`. Unknown keys and bad values raise naming
+`named_variable_pattern` and `acquire_timeout_ms`. Unknown keys and bad values raise naming
 key and section; `ssl_mode` never silently downgrades.
 `TPgsqlConfiguration(Config).Params('primary_db')` returns typed
 `TPgsqlConnectionParams` without building pools. A pool set owns

@@ -1,9 +1,11 @@
-{ PostgreSQL wire driver — OID constants and codec registry (card G0).
-  Cards G5 (Pgsql.Codecs.Scalar) and G6 (Pgsql.Codecs.Rich) own binary
-  encode/decode per type; this unit freezes the type-OID vocabulary and the
-  lookup contract so RowDescription decoding and Bind format selection can
-  name types before the codecs land. Unknown OID/format pairs are preserved
-  as bounded raw payloads — never silently converted. }
+{  PostgreSQL wire driver — OID constants and codec registry.
+  Pgsql.Codecs.Scalar and Pgsql.Codecs.Rich own binary encode/decode per type;
+  this unit freezes the type-OID vocabulary and the lookup contract so
+  RowDescription decoding and Bind format selection can name types before
+  values are encoded or decoded. Unknown OID/format pairs are preserved as
+  bounded raw payloads — never silently converted.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Oids;
 

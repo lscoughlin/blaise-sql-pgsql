@@ -1,15 +1,18 @@
-{ P3 clean consumer (lsc/plan/sql-fix, card P3).
+{ PostgreSQL configuration consumer.
 
-  Imports only the installed units. Reads a TOML configuration file
-  (path from APP_CONFIG, default app.toml beside the working dir),
-  builds the PostgreSQL pool set and prints deterministic CONFIG
-  lines. With BLAISE_PGSQL_LIVE set it also acquires
-  PoolSet['primary_db'] and runs one query.
+  This independent consumer imports only the installed blaise-sql and
+  blaise-sql-pgsql units. It reads a TOML configuration file selected by
+  APP_CONFIG (default app.toml in the working directory), builds a named
+  PostgreSQL pool set, and prints deterministic CONFIG lines. When
+  BLAISE_PGSQL_LIVE is set, it acquires the primary_db pool and runs one
+  query.
 
-  Expected TOML: a [datasource.primary_db] table with type, host,
-  port, database, username, password (env expansion), ssl_mode and
-  max_connections keys, as in lsc/plan/sql-fix/README.adoc.
-}
+  The TOML file uses a [datasource.primary_db] table with type, host,
+  port, database, username, password, ssl_mode and max_connections
+  keys. Configuration syntax and behavior are described in
+  docs/userguide.adoc in the blaise-sql-pgsql repository.
+
+  Design context: docs/design.adoc in this repository. }
 
 program ConfigConsumer;
 

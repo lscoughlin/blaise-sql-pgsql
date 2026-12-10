@@ -1,9 +1,10 @@
-{ PostgreSQL wire driver — result decoding (card G0 scaffold).
-  Cards G5/G6 own value codecs and G8/G9 own the extended-query pump; this
-  unit freezes the decoded shapes every result path shares: column metadata,
-  cells (NULL vs zero-length preserved), command tags and server diagnostics
-  with SQLSTATE. All decoders raise EPgsqlFrameError on truncation — never a
-  partial row. }
+{  PostgreSQL wire driver — result decoding. The scalar and rich units own value
+  codecs; the session and extended-query units own execution; this unit freezes
+  the decoded shapes every result path shares: column metadata, cells (NULL vs
+  zero-length preserved), command tags and server diagnostics with SQLSTATE.
+  All decoders raise EPgsqlFrameError on truncation — never a partial row.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Results;
 

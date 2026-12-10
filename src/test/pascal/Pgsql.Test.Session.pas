@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G9 session/cursor/driver tests
+{ PostgreSQL wire driver — session, cursor and driver tests.
   (Pgsql.Test.Session).
 
   Scripted-transcript coverage (no live server): prepare-once through
@@ -10,9 +10,9 @@
   BindCommand ordering/validation, native positional binds with typed
   NULLs, native transactions and stale handles.
 
-  Live coverage (BLAISE_PGSQL_LIVE=1, same variables as the G7 live
-  test) runs the card acceptance against PostgreSQL 18: two-row query,
-  empty SELECT with columns, delayed error, DML count, mismatch,
+  Live coverage (BLAISE_PGSQL_LIVE=1, same live-test environment
+  variables) runs the live acceptance behavior against PostgreSQL 18:
+  two-row query, empty SELECT with columns, delayed error, DML count, mismatch,
   early close with reuse, first-row streaming, pin-through-reuse,
   positional native values, native transaction rollback, stale handle
   after close and owner-side cancel of a parked reader. }

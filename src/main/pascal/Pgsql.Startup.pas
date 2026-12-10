@@ -1,17 +1,19 @@
-{ PostgreSQL wire driver — startup handshake pump (card G7: Pgsql.Startup).
+{ PostgreSQL wire driver — startup handshake pump.
 
   Drives the frontend/backend 3.0 opening over any IPgsqlTransport:
   StartupMessage (protocol 3.0, client_encoding verified UTF8), the
-  authentication exchange (trust OK or SCRAM-SHA-256 via G3; cleartext,
+  authentication exchange (trust OK or SCRAM-SHA-256 via Pgsql.Auth; cleartext,
   MD5 and unknown mechanisms fail explicitly), ParameterStatus capture,
   BackendKeyData and the ReadyForQuery idle/transaction/failed state.
 
-  The pump never touches sockets: G2 dials and negotiates TLS, this unit
+  The pump never touches sockets: transport dials and negotiates TLS, this unit
   speaks frames. A per-call reader owns the inbound bytes; EOF mid-
   handshake raises EPgsqlTransportError with the preserved startup state,
   and server ErrorResponse raises EPgsqlServerError carrying the typed
   diagnostic (SQLSTATE, severity, fields). Unexpected backend tags raise
-  EPgsqlStartupError. Notices are collected, never dropped. }
+  EPgsqlStartupError. Notices are collected, never dropped. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Startup;
 

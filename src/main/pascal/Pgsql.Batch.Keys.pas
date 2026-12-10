@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — batch key and catalog validation (card U4:
-  Pgsql.Batch.Keys, shared with U3 and U6).
+{ PostgreSQL wire driver — batch key and catalog validation.
 
   The UNNEST rewrites join each target exactly once on a caller-visible
   key column, so the driver must prove — never assume — that the key is a
@@ -25,19 +24,21 @@
     DUP_KEYS decline to the ordered scalar path, which preserves the
     later value). No chunking lives here: the whole batch is one check,
     so duplicates can never split across chunk boundaries.
-  - PgsqlBatchEncodeCell encodes one bound value to bare element bytes
-    under its catalogued column type through the G5/G6 codec calls (the
-    same bytes the scalar path sends), retaining NULLs. Only proved
-    kind/type pairs pass; everything else declines with
-    UNPROVED_COLUMN_TYPE. This mirrors the scalar value mapping on
-    purpose: new pairs arrive here and in the scalar path together.
+  - PgsqlBatchEncodeCell encodes one bound value to bare element bytes under
+    its catalogued column type through the scalar and rich codec calls (the
+    same bytes the scalar path sends), retaining NULLs. Only proved kind/type
+    pairs pass; everything else declines with UNPROVED_COLUMN_TYPE. This
+    mirrors the scalar value mapping on purpose: new pairs arrive here and in
+    the scalar path together.
   - Rendering helpers: verified-original spellings are reused verbatim,
     invented aliases (target, unnest, ord) are picked fresh so they never
     collide with user identifiers, and casts use short type names.
 
-  INSERT (U3) reuses the catalog fetch and the cell encoder; its
+  INSERT (batch INSERT) reuses the catalog fetch and the cell encoder; its
   RETURNING-key mapping additionally requires distinct non-null input
-  keys and SELECT privilege (see Pgsql.Batch.Insert). }
+  keys and SELECT privilege (see Pgsql.Batch.Insert). 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Keys;
 

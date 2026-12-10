@@ -1,5 +1,5 @@
 {
-  PostgreSQL configuration tests (cards P1-P2): registration by
+  PostgreSQL configuration tests: registration by
   initialization, key mapping to TPgsqlConnectionParams, unknown
   key / bad value rejection, TPoolSet construction (no server).
 }

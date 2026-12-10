@@ -1,13 +1,12 @@
-{ PostgreSQL wire driver — Z1 first live consumer (Pgsql.Test.Basic).
+{ PostgreSQL wire driver — live public-API consumer tests.
 
-  Live coverage (BLAISE_PGSQL_LIVE=1, same variables as the G7 live
-  test) through the public Sql.Client surface: a SCRAM/TLS session
-  proof, binary scalar bind/read round trips, typed NULL vs empty
-  bytea, exact decimals, temporal/UUID/document values, pg_catalog OID
-  checks, one long streamed query, row-lifetime rules and the direct
-  plus pooled paths. Every query test uses TSqlCommands.Prepare,
-  TSqlStatement.Query and nested `for Row in Rows` / `for Value in Row`
-  loops with TSqlRow and TSqlValue loop variables. }
+  Live coverage (BLAISE_PGSQL_LIVE=1, same live-test environment variables)
+  through the public Sql.Client surface: a SCRAM/TLS session proof, binary
+  scalar bind/read round trips, typed NULL vs empty bytea, exact decimals,
+  temporal/UUID/document values, pg_catalog OID checks, one long streamed
+  query, row-lifetime rules and the direct plus pooled paths. Every query test
+  uses TSqlCommands.Prepare, TSqlStatement.Query and nested `for Row in Rows` /
+  `for Value in Row` loops with TSqlRow and TSqlValue loop variables.}
 
 unit Pgsql.Test.Basic;
 

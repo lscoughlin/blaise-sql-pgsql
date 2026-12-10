@@ -1,7 +1,6 @@
-{ PostgreSQL wire driver — typed frames and incremental field streaming
-  (card G1: Pgsql.Wire).
+{ PostgreSQL wire driver — typed frames and incremental field streaming.
 
-  Owns the frontend/backend frame vocabulary on top of the frozen G0
+  Owns the frontend/backend frame vocabulary on top of the low-level protocol
   primitives (Pgsql.Proto.IO big-endian reader/writer, Pgsql.Proto.Messages
   frame takes): golden builders for SSLRequest, StartupMessage,
   Parse/Bind/Describe/Execute, DataRow and ReadyForQuery; a backend/frontend
@@ -12,7 +11,9 @@
   Bounds are checked BEFORE allocation everywhere: every length word is
   validated against PgsqlMaxFrameBody, -1 means NULL only where the protocol
   defines it (Bind/DataRow field lengths, SASL initial-response length),
-  and over-long fields raise EPgsqlFrameError instead of allocating. }
+  and over-long fields raise EPgsqlFrameError instead of allocating. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Wire;
 

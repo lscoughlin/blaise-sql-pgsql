@@ -1,8 +1,8 @@
-{ PostgreSQL wire driver — query cancellation (card G11: Pgsql.Cancel).
+{ PostgreSQL wire driver — query cancellation.
 
-  Cancels one blocked backend operation through a separate connection,
-  keyed off the precise backend PID/secret the G7 handshake captured
-  (BackendKeyData):
+  Cancels one blocked backend operation through a separate connection, keyed
+  off the precise backend PID/secret the startup and connection handshake
+  captured (BackendKeyData):
 
   - PgsqlSendCancel writes the protocol-3.0 CancelRequest over
     ATransport (a NEW connection to the same host/port — never the
@@ -26,7 +26,7 @@
     at the catch site: a cancelled park must propagate as cancellation,
     never as a timeout verdict, and timeout handling must never swallow
     a fiber cancellation. (Closing the fd alone does not wake a parked
-    reader — G2 — so the owner cancels the fiber or bounds the stall;
+    reader — transport — so the owner cancels the fiber or bounds the stall;
     this unit never closes the victim fd itself.)
 
   Delayed acknowledgements are ordered by the gate, not by timing: the
@@ -35,7 +35,9 @@
   both have landed. The live suite cancels a lock-blocked query and
   asserts the victim surfaces SQLSTATE 57014, reaches ReadyForQuery,
   and is reusable only after both completions — with exactly one
-  CancelRequest on the wire and none leaking into a later operation. }
+  CancelRequest on the wire and none leaking into a later operation. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Cancel;
 

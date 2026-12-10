@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — UNNEST batch INSERT (card U3:
-  Pgsql.Batch.Insert).
+{ PostgreSQL wire driver — UNNEST batch INSERT.
 
   Transposes N validated entry snapshots by named target column,
   retaining NULLs and typed elements, and renders one INSERT..SELECT
@@ -23,7 +22,9 @@
   each returned key to its input slot (never by server return order).
   Otherwise the rewrite carries no RETURNING and each entry reports one
   row when the command tag counts exactly N rows. A constraint error
-  raises with no automatic retry. }
+  raises with no automatic retry. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Insert;
 

@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G6 rich codec tests (Pgsql.Codecs.Rich).
+{ PostgreSQL wire driver — rich-type codec tests.
 
   Asymmetric server-to-client and client-to-server fixtures for NUMERIC
   (very large/negative decimals, zero, trailing-zero scale), dates

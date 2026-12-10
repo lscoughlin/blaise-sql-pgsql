@@ -1,8 +1,10 @@
-{ PostgreSQL wire driver — startup/auth state (card G0 scaffold).
-  Card G7 (Pgsql.Startup / Pgsql.Connection) owns the TCP/TLS handshake,
-  authentication exchange and ParameterStatus tracking; card G3 owns SCRAM.
+{ PostgreSQL wire driver — startup/auth state.
+  Pgsql.Startup and Pgsql.Connection own the TCP/TLS handshake,
+  authentication exchange and ParameterStatus tracking; Pgsql.Auth owns SCRAM.
   This unit freezes the states, modes and parameter shape they negotiate
-  over so fixtures and tests can name them before either card lands. }
+  over so fixtures and tests can name them without a live connection. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Startup;
 

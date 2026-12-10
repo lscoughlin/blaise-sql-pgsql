@@ -1,8 +1,8 @@
-{ PostgreSQL wire driver — batch Execute orchestration (card U5:
-  Pgsql.Batch.Execute).
+{ PostgreSQL wire driver — batch Execute orchestration.
 
-  Chunking/size/deadline policy plus ordered execution over the U3/U4/U6
-  shapes. The core dispatches only nonempty PrepareBatch queues (or their
+  Chunking/size/deadline policy plus ordered execution over the batch
+  INSERT, UPDATE and DELETE implementations. The core dispatches only
+  nonempty PrepareBatch queues (or their
   command-set snapshots) to the driver hook; this unit accepts those
   queues, checks statement shape, types and size thresholds before
   submission, and declines (return False, nothing batch-shaped sent) when
@@ -19,7 +19,7 @@
     never fit: decline with OVERSIZE_VALUE before submission so the
     caller uses the streaming scalar path instead of buffering an
     oversized array.
-  - Whole-batch duplicate/null key proof (U4/U6 shared validator) runs
+  - Whole-batch duplicate/null key proof (shared batch-key validator) runs
     before chunking, so duplicates can never split across chunk
     boundaries: DUP_KEYS/NULL_KEY decline the whole batch to the ordered
     scalar fallback, which preserves the later value.
@@ -41,7 +41,9 @@
     index (EntryIndex = -1).
   - The catalog probe runs once per batch; every chunk re-checks the
     session generation, so a mid-batch reset (new backend generation)
-    raises instead of running against stale relation/type facts. }
+    raises instead of running against stale relation/type facts. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Execute;
 

@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G2 transport tests (Pgsql.Transport).
+{ PostgreSQL wire driver — TCP/TLS transport tests.
 
   Negotiation policy over scripted peers; exact TCP I/O, deadlines and
   cleanup over loopback sockets; TLS upgrade against a fixture CA with

@@ -1,17 +1,19 @@
-{ PostgreSQL wire driver — session ownership (card G7: Pgsql.Connection).
+{ PostgreSQL wire driver — session ownership.
 
   TPgsqlConnection owns one backend session end to end: TCP dial,
-  SSLRequest/TLS negotiation on the same socket (G2), the 3.0 startup
+  SSLRequest/TLS negotiation on the same socket (transport), the 3.0 startup
   pump (Pgsql.Startup: auth, notices, ParameterStatus, BackendKeyData,
   ReadyForQuery) and teardown. The connector (Pgsql.Connector) holds one
-  of these until pooling (P1) owns multiplexing.
+  of these until pooling (pool) owns multiplexing.
 
-  Exactly one operation owns the reader/writer at a time (BeginOp/EndOp
-  with the owner's name); a second concurrent BeginOp raises instead of
-  interleaving frames. BackendPid/Secret expose the cancel identity G11
-  keys its CancelRequest off. Disconnect is idempotent and safe when
-  never connected; partial startup and EOF preserve the progress snapshot
-  for lifecycle diagnostics. }
+  Exactly one operation owns the reader/writer at a time (BeginOp/EndOp with
+  the owner's name); a second concurrent BeginOp raises instead of interleaving
+  frames. BackendPid/Secret expose the cancel identity cancellation keys its
+  CancelRequest off. Disconnect is idempotent and safe when never connected;
+  partial startup and EOF preserve the progress snapshot for lifecycle
+  diagnostics.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Connection;
 

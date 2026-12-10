@@ -1,27 +1,28 @@
-{ PostgreSQL wire driver — binary array codec (card U1:
-  Pgsql.Codecs.Arrays).
+{ PostgreSQL wire driver — binary array codec.
 
-  Binary ArrayType wire representation: big-endian dimension count, NULL
-  flag, element OID, per-dimension lengths/lower bounds and row-major
-  length-prefixed element payloads (-1 encodes NULL). SQL NULL is
-  distinguished at the DataRow/Bind level (length -1 on the field, owned
-  by G8/U3): an encoded empty array is a 12-byte header with ndim 0,
-  never a NULL. The bundle handed to Bind is TPgsqlArrayBind; when
-  IsNull is set the caller sends field length -1 and no payload.
+  Binary ArrayType wire representation: big-endian dimension count, NULL flag,
+  element OID, per-dimension lengths/lower bounds and row-major length-prefixed
+  element payloads (-1 encodes NULL). SQL NULL is distinguished at the
+  DataRow/Bind level (length -1 on the field, owned by extended-query and batch
+  INSERT paths): an encoded empty array is a 12-byte header with ndim 0, never
+  a NULL. The bundle handed to Bind is TPgsqlArrayBind; when IsNull is set the
+  caller sends field length -1 and no payload.
 
-  Element bodies reuse the G5/G6 bare-value routines — no second codec
-  layer exists here. Supported element OIDs cover every advertised
-  scalar/rich mapping (bool, int2/int4/int8, float4/float8, text,
-  varchar, bytea, uuid, numeric, date, time, timestamp, timestamptz,
-  interval, json, jsonb, xml); anything else is rejected explicitly with
+  Element bodies reuse the scalar and rich codecs bare-value routines — no
+  second codec layer exists here. Supported element OIDs cover every advertised
+  scalar and rich type mapping (bool, int2/int4/int8, float4/float8, text,
+  varchar, bytea, uuid, numeric, date, time, timestamp, timestamptz, interval,
+  json, jsonb, xml); anything else is rejected explicitly with
   EPgsqlUnsupportedConversion. Products, message sizes and element
   compatibility are checked before allocation (PgsqlMaxArrayDims follows
   PostgreSQL MAXDIM; element count and byte caps bound one Bind).
 
   Array OIDs resolve through the static well-known map plus an optional
-  TPgsqlArrayRegistry for catalog-pinned overrides; pin the registry to
-  the database/session generation G8 owns so a feature change cannot
-  silently rebind an OID. Blaise element 0 is PostgreSQL subscript 1. }
+  TPgsqlArrayRegistry for catalog-pinned overrides; pin the registry to the
+  database/session generation extended-query owns so a feature change cannot
+  silently rebind an OID. Blaise element 0 is PostgreSQL subscript 1.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Codecs.Arrays;
 

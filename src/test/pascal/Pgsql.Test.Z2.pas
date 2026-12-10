@@ -1,5 +1,5 @@
-{ PostgreSQL wire driver — Z2 transactions/concurrency/fault injection
-  (public-facade integration).
+{  PostgreSQL wire driver — public transaction, concurrency and fault-injection
+  tests. (public-facade integration).
 
   Scripted fault injection (no live server): a trust-startup peer drives
   TPgsqlDriverSession through BEGIN/COMMIT/ROLLBACK and savepoint
@@ -14,16 +14,15 @@
   transmitted). Reset proves DISCARD ALL plus server-plan invalidation
   and refuses open or failed transactions.
 
-  Live lane (BLAISE_PGSQL_LIVE=1, same variables as the G7/G9 live
-  tests): the transaction matrix through the public facade
-  (acknowledged commit vs confirmed rollback, the A/C-survive savepoint
-  pattern, a joined caller-transaction set), a size-one pool reuse
-  proof (same backend, clean state), a server-side statement-timeout
-  cancel of a parked query (57014, same-session reuse), pool waiter
-  deadline accounting and unread-result abandonment onto a fresh
-  session. True waiter cancellation and external cancel sources ride
-  the same paths and are pinned by the core P1 suite and the scripted
-  cancel peer. }
+  Live lane (BLAISE_PGSQL_LIVE=1, same live-test environment variables): the
+  transaction matrix through the public facade (acknowledged commit vs
+  confirmed rollback, the A/C-survive savepoint pattern, a joined
+  caller-transaction set), a size-one pool reuse proof (same backend, clean
+  state), a server-side statement-timeout cancel of a parked query (57014,
+  same-session reuse), pool waiter deadline accounting and unread-result
+  abandonment onto a fresh session. True waiter cancellation and external
+  cancel sources ride the same paths and are pinned by the core pool suite and
+  the scripted cancel peer.}
 
 unit Pgsql.Test.Z2;
 

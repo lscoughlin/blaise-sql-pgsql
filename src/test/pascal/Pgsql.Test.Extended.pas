@@ -1,11 +1,11 @@
-{ PostgreSQL wire driver — G8 extended-query pump tests (Pgsql.Extended).
+{ PostgreSQL wire driver — extended-query pump tests.
 
-  Scripted-transcript coverage (no live server): frontend batch goldens
-  with format-code-1 scalar bytes on both sides (hand-encoded int4 42:
-  Bind param bytes and DataRow cell bytes compared raw — G5 codecs wire
-  into the same TPgsqlExtendedParam shape later); prepare-once cache
-  behavior; unknown command tag vs zero count; stale-plan and second-
-  shape errors; drain-to-Sync after ErrorResponse with no replay. }
+  Scripted-transcript coverage (no live server): frontend batch goldens with
+  format-code-1 scalar bytes on both sides (hand-encoded int4 42: Bind param
+  bytes and DataRow cell bytes compared raw — scalar codec codecs wire into the
+  same TPgsqlExtendedParam shape later); prepare-once cache behavior; unknown
+  command tag vs zero count; stale-plan and second- shape errors; drain-to-Sync
+  after ErrorResponse with no replay.}
 
 unit Pgsql.Test.Extended;
 

@@ -1,25 +1,28 @@
-{ PostgreSQL wire driver — batch shape recognition (card U2:
-  Pgsql.Batch.Shape).
+{ PostgreSQL wire driver — batch shape recognition.
 
-  Recognises the three UNNEST-rewritable statement shapes over the G4
-  token stream (Pgsql.Placeholders): one INSERT with an explicit
+  Recognises the three UNNEST-rewritable statement shapes over the
+  placeholder translation token stream (Pgsql.Placeholders): one INSERT
+  with an explicit
   target-column list and a single all-parameter VALUES tuple; one
   UPDATE with all-parameter SET assignments and equality on a stable
   key; one DELETE with a single target and a key-equality predicate.
   Literals, quoted identifiers, comments and dollar-quoted bodies can
   never form a candidate: the scanner only reads code words and marker
   atoms from tkText spans, and every other token kind arrives
-  pre-classified by G4.
+  pre-classified by placeholder translation.
 
   The outcome is a typed shape description retaining identifiers and
   a name-to-column mapping. The shape cache is keyed on the original
   SQL, the named-variable pattern and lexical settings — never on
-  parameter values, which are cached separately by U3/U4/U6. Every
-  unsupported form declines with a stable reason before anything is
+  parameter values, which are cached separately by the batch INSERT,
+  UPDATE and DELETE implementations.
+  Every unsupported form declines with a stable reason before anything is
   changed or sent: CTEs, multiple commands, ON CONFLICT,
   caller-supplied RETURNING, DEFAULT/expressions, UPDATE FROM, DELETE
   USING, DELETE without WHERE, disjunctions/extra predicates and
-  attempts to update the key. }
+  attempts to update the key. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Shape;
 

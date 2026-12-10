@@ -1,11 +1,11 @@
-{ PostgreSQL wire driver — physical session (card G9: Pgsql.Session).
+{ PostgreSQL wire driver — physical session.
 
-  TPgsqlSession owns one backend session end to end on top of the G7
-  connection: dial/startup/auth (Pgsql.Connection), the bounded
-  prepare cache (G8), the op lock (one active reader), the generation
-  counter and owner-side cancellation.
+  TPgsqlSession owns one backend session end to end on top of the
+  Pgsql.Connection: dial/startup/auth (Pgsql.Connection), the bounded prepare
+  cache (owned by Pgsql.Extended), the op lock (one active reader), the
+  generation counter and owner-side cancellation.
 
-  Transport contract (G2): closing an fd does NOT wake a parked fiber
+  Transport contract: closing an fd does NOT wake a parked fiber
   reader — the reactor drops the closed fd without an event. So this
   unit never closes the transport to stop a stall. Every stall is
   either bounded up front by the caller's absolute deadline, or the
@@ -16,10 +16,12 @@
   so race-free reuse can no longer be proved and the session retires
   instead of being lent out again.
 
-  A clean server failure is different: the G8 pump drains the error to
-  Sync/ReadyForQuery, so the session stays usable and only the last
-  ReadyForQuery status is recorded (rsFailedTransaction until G10
-  drives rollback-to off it). }
+  A clean server failure is different: the extended-query pump drains the error
+  to Sync/ReadyForQuery, so the session stays usable and only the last
+  ReadyForQuery status is recorded (rsFailedTransaction until transaction
+  handling drives rollback-to from it).
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Session;
 

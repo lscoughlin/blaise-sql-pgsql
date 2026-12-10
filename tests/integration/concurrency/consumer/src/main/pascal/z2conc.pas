@@ -1,14 +1,16 @@
-{ Z2 concurrency consumer (card Z2).
+{ PostgreSQL pool concurrency consumer.
 
   Proves size-one pool reuse and reset, waiter deadline accounting,
   server-side statement-timeout cancel of a parked query with
   same-session reuse and unread-result abandonment onto a fresh
-  session. Prints one deterministic Z2 line per proof; the harness
+  session. Prints one deterministic proof line; the harness
   diffs them against static expected output. Any failed proof prints
-  Z2 FAIL and exits nonzero.
+  failure and exits nonzero.
 
-  Connection from the environment (same names as the Z1 consumer):
-  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. }
+  Connection from the environment (same names as the basic live consumer):
+  BLAISE_PGSQL_HOST/PORT/USER/PASSWORD/DB, all with local defaults. 
+
+  Design context: docs/design.adoc in this repository. }
 
 program Z2Conc;
 

@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — SCRAM-SHA-256 client authentication (card G3:
-  Pgsql.Auth).
+{ PostgreSQL wire driver — SCRAM-SHA-256 client authentication.
 
   Implements the PostgreSQL SASL exchange (PostgreSQL 18 SASL
   authentication) for the single supported mechanism SCRAM-SHA-256
@@ -25,7 +24,9 @@
   Unicode would authenticate as different bytes than the server expects).
   Pure-ASCII passwords pass through as UTF-8 bytes unchanged — every RFC
   vector is exact — with that UTF-8 pass-through documented as the
-  caveat, not a guarantee, for non-ASCII input. }
+  caveat, not a guarantee, for non-ASCII input. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Auth;
 

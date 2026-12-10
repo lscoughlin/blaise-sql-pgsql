@@ -1,21 +1,23 @@
-{
-  PostgreSQL configuration (cards P1-P2): key mapping from a
-  TPoolConfig map to TPgsqlConnectionParams, the connector factory
-  registered for type = "postgres" (alias "pgsql") by this unit's
-  initialization section, TPgsqlConfiguration (a typed view over a
-  parsed TConfiguration) and TPoolSet (named pools;
-  PoolSet['primary_db']).
+{ PostgreSQL configuration and named pools.
 
-  Linking Sql.Pgsql (which uses this unit) registers the driver;
-  application code never registers anything itself.
+  This unit maps TPoolConfig values to TPgsqlConnectionParams, provides
+  the connector factory registered for type = "postgres" (alias
+  "pgsql"), exposes TPgsqlConfiguration as a typed view over parsed
+  configuration, and builds TPoolSet instances whose pools are retrieved
+  by datasource name (for example PoolSet['primary_db']).
 
-  Known keys per section (unknown keys raise, naming key+section):
-  host, database, username (required, non-empty), port (1..65535,
-  default 5432), password, ssl_mode (disable|allow|prefer|require|
-  verify-ca|verify-full, default prefer), connect_timeout_ms
-  (default -1 = no deadline), require_channel_binding. Core-owned
-  keys (type, max_connections, named_variable_pattern) are exempt.
-}
+  Linking Sql.Pgsql, which uses this unit, registers the driver;
+  application code does not register it explicitly.
+
+  Known PostgreSQL keys are host, database and username (required and
+  non-empty), port (1..65535, default 5432), password, ssl_mode
+  (disable|allow|prefer|require|verify-ca|verify-full, default prefer),
+  connect_timeout_ms (default -1) and require_channel_binding. Unknown
+  keys raise an error naming the key and datasource. Core-owned type,
+  max_connections, named_variable_pattern and acquire_timeout_ms keys
+  are handled by Sql.Config / Sql.Pool.
+
+  Design context: docs/design.adoc. Application use: docs/userguide.adoc. }
 
 unit Sql.Pgsql.Config;
 

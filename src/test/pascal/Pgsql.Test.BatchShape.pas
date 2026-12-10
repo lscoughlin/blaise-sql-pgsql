@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — U2 batch shape tests (Pgsql.Batch.Shape).
+{ PostgreSQL wire driver — batch-shape tests.
 
   Golden positive shapes (quoted/schema-qualified tables, aliases,
   reordered and repeated binds, comments) and decline fixtures (CTEs,

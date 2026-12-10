@@ -1,9 +1,9 @@
-{ PostgreSQL wire driver — fixture harness (card G0 scaffold).
-  Scripted duplex peer and fake clock for frame/session tests. G1–G12 reuse
-  these doubles so protocol, codec and session tests never need a live
-  server: the scripted transport replays hand-checked backend bytes (split
-  at any chunk size, including one-byte reads) and records frontend writes
-  for golden comparison. }
+{  PostgreSQL wire driver — fixture harness. Scripted duplex peer and fake clock
+  for frame/session tests. all protocol, codec and session suites reuse these
+  doubles so protocol, codec and session tests never need a live server: the
+  scripted transport replays hand-checked backend bytes (split at any chunk
+  size, including one-byte reads) and records frontend writes for golden
+  comparison.}
 
 unit Pgsql.Test.Harness;
 

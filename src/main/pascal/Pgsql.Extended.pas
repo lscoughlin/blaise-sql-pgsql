@@ -1,28 +1,28 @@
-{ PostgreSQL wire driver — extended-query pump (card G8: Pgsql.Extended).
+{ PostgreSQL wire driver — extended-query pump.
 
-  Owns one Parse/Describe-statement/Bind/Describe-portal/Execute/Sync
-  round trip over an already-authenticated physical session (G7 owns the
-  socket; G9 owns the live session object):
+  Owns one Parse/Describe-statement/Bind/Describe-portal/Execute/Sync round
+  trip over an already-authenticated physical session (Pgsql.Connection owns
+  the socket; Pgsql.Session owns the live session object):
 
   - Frontend: PgsqlBuildExtendedBatch emits the six-frame batch. On a
-    prepare-cache miss it carries Parse + Describe(statement); on a hit
-    it carries only Bind + Describe(portal) + Execute + Sync, so one
-    repeated statement prepares once per live session. The portal is
-    always unnamed (''): a single active reader per execution (G9
-    enforces one-reader). Execute always carries MaxRows = 0
-    (unlimited); G9 consumes incrementally on top of this pump.
-    Parameter bytes arrive pre-encoded from the caller (G5 codecs supply
-    format-1 bytes later); the batch checks format-code agreement
-    (counts match, codes 0/1) but never interprets value bytes.
-  - Backend: TPgsqlExtendedPump classifies ParseComplete,
-    ParameterDescription, RowDescription/NoData, BindComplete, DataRow,
-    CommandComplete, notices/errors and ReadyForQuery. DataRow before
-    any RowDescription fails (G9's RowDescription-before-Next at pump
-    level); a second result shape fails; unknown command tags stay
-    distinct from zero counts (Rows = -1 vs 0, see PgsqlParseCommandTag).
-    A CommandComplete row count that disagrees with received DataRows
-    fails for result-bearing executions — Execute is unlimited, so they
-    must agree (DML carries counts without columns and is exempt).
+    prepare-cache miss it carries Parse + Describe(statement); on a hit it
+    carries only Bind + Describe(portal) + Execute + Sync, so one repeated
+    statement prepares once per live session. The portal is always unnamed
+    (''): a single active reader per execution (Pgsql.Session enforces
+    one-reader). Execute always carries MaxRows = 0 (unlimited); Pgsql.Session
+    consumes incrementally on top of this pump. Parameter bytes arrive
+    pre-encoded from the caller (scalar and rich codecs supply format-1 bytes
+    later); the batch checks format-code agreement (counts match, codes 0/1)
+    but never interprets value bytes.
+  - Backend: TPgsqlExtendedPump classifies ParseComplete, ParameterDescription,
+    RowDescription/NoData, BindComplete, DataRow, CommandComplete,
+    notices/errors and ReadyForQuery. DataRow before any RowDescription fails
+    (Pgsql.Session's RowDescription-before-Next at pump level); a second result
+    shape fails; unknown command tags stay distinct from zero counts (Rows = -1
+    vs 0, see PgsqlParseCommandTag). A CommandComplete row count that disagrees
+    with received DataRows fails for result-bearing executions — Execute is
+    unlimited, so they must agree (DML carries counts without columns and is
+    exempt).
   - Shape rule detail (verified against live PG18): the statement
     describe reports default (text) column formats while the portal
     describe reports the Bind-requested formats, so Format is exempt
@@ -44,11 +44,12 @@
     entry by name and resubmits (a plain re-Parse, not a replay of the
     failed execution's effects — the effects never ran).
 
-  Cancellation and deadlines belong to the owner: closing a socket does
-  NOT wake a parked fiber reader — the session must FiberCancel the
-  parked reader or bound every stall with a deadline (see
-  Pgsql.Transport). G9 wires that ownership; this pump only classifies
-  bytes already read. }
+  Cancellation and deadlines belong to the owner: closing a socket does NOT
+  wake a parked fiber reader — the session must FiberCancel the parked reader
+  or bound every stall with a deadline (see Pgsql.Transport). Pgsql.Session
+  wires that ownership; this pump only classifies bytes already read.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Extended;
 

@@ -1,8 +1,10 @@
-{ PostgreSQL wire driver — message ownership (card G0 scaffold).
-  Messages are either owned values (complete frame bytes held by a class the
-  holder frees) or bounded views (offset/length into a retained buffer string;
-  ARC keeps the buffer alive while the view record lives). G1 owns typed
-  frame parsing; later cards must not invent a third message shape. }
+{  PostgreSQL wire driver — message ownership. Messages are either owned values
+  (complete frame bytes held by a class the holder frees) or bounded views
+  (offset/length into a retained buffer string; ARC keeps the buffer alive
+  while the view record lives). Pgsql.Proto.Wire owns typed frame parsing; no
+  third message representation should be introduced.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Messages;
 

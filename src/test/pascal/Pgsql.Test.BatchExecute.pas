@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — U5 batch Execute tests
+{ PostgreSQL wire driver — batch-execution tests.
   (Pgsql.Test.BatchExecute).
 
   Scripted coverage (no live server): chunking across Parse+Bind pairs
@@ -12,7 +12,7 @@
   (TPgsqlDriverSession.LastBatch: accepted path with chunk count or the
   stable decline reason) — the fixture path recording.
 
-  Live coverage (BLAISE_PGSQL_LIVE=1, same variables as the G9 suite):
+  Live coverage (BLAISE_PGSQL_LIVE=1, same variables as the session suite):
   all three shapes through the public PrepareBatch path in autocommit
   and inside an explicit transaction, N ordinary Exec calls and N
   unbatched command-set statements against the batch result, a

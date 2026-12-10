@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — U1 array codec tests
+{ PostgreSQL wire driver — binary-array codec tests.
   (Pgsql.Codecs.Arrays).
 
   Golden bytes for the binary ArrayType header, public bind/read of

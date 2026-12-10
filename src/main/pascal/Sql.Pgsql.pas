@@ -1,19 +1,19 @@
-{ PostgreSQL wire driver — public Sql.* integration (card G9: Sql.Pgsql).
+{ PostgreSQL wire driver — public Sql.* integration.
 
-  This unit joins the protocol session (Pgsql.Session/Pgsql.Cursor) to
-  the frozen blaise-sql core contracts (K0 Sql.Driver, R2 row sets via
-  the X1 direct route):
+  This unit joins the protocol session (Pgsql.Session/Pgsql.Cursor) to the
+  implemented blaise-sql core contracts (Sql.Driver, with row sets supplied by
+  the direct execution route):
 
   - TPgsqlDriverConnector (TSqlConnector): owns connection parameters;
     Open dials a physical session immediately (failures propagate typed).
-  - TPgsqlDriverSession (TSqlDriverSession): BindCommand lexes the SQL
-    in the session pattern with Pgsql.Placeholders (the same tokenizer
-    the G4 fixtures prove), maps bindings onto ordered TSqlValues with
-    core SqlOrderBinds semantics, and encodes them to OID-tagged binary
-    bytes with the G5/G6 codecs. Exec runs one execution to
-    ReadyForQuery and reports the affected count; OpenCursor streams a
-    driver cursor. CheckTransactional rejects caller-issued transaction
-    control and multi-command batches before anything is submitted.
+  - TPgsqlDriverSession (TSqlDriverSession): BindCommand lexes the SQL in the
+    session pattern with Pgsql.Placeholders (the same tokenizer exercised by
+    the placeholder tests), maps bindings onto ordered TSqlValues with core
+    SqlOrderBinds semantics, and encodes them to OID-tagged binary bytes with
+    the scalar and rich codecs. Exec runs one execution to ReadyForQuery and
+    reports the affected count; OpenCursor streams a driver cursor.
+    CheckTransactional rejects caller-issued transaction control and
+    multi-command batches before anything is submitted.
   - TPgsqlDriverCursor (TSqlDriverCursor): Columns before the first
     fetch, Fetch/Value streaming, Finish raising any retained server
     failure.
@@ -26,15 +26,16 @@
     handle's own BeginTx/CommitTx/RollbackTx issue the verbs directly).
     A retained handle goes stale when its owner closes or discards.
 
-  Cancellation and deadlines follow the Transport contract: every stall
-  carries the operation deadline (TSqlOperation, milliseconds), and a
-  parked reader is released owner-side with RequestCancel (FiberCancel),
-  never by closing the fd. Exec/Query mismatch is defined: Exec over a
-  row-bearing statement raises (use Query); Query over NoData returns a
-  valid empty set. Unknown result OIDs decode to skUnknown with their
-  raw bytes preserved; converting one raises. JSON/XML travel through
-  the document codecs. Arrays are rejected explicitly (U-cards own
-  them). }
+  Cancellation and deadlines follow the Transport contract: every stall carries
+  the operation deadline (TSqlOperation, milliseconds), and a parked reader is
+  released owner-side with RequestCancel (FiberCancel), never by closing the
+  fd. Exec/Query mismatch is defined: Exec over a row-bearing statement raises
+  (use Query); Query over NoData returns a valid empty set. Unknown result OIDs
+  decode to skUnknown with their raw bytes preserved; converting one raises.
+  JSON/XML travel through the document codecs. Binary arrays travel through the
+  array codec and retain their element types.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Sql.Pgsql;
 

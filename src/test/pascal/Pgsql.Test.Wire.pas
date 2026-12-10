@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G1 wire tests (Pgsql.Wire).
+{ PostgreSQL wire driver — protocol-frame tests.
 
   Golden bytes for SSLRequest, StartupMessage, Parse/Bind, NULL vs
   zero-length DataRow values and ReadyForQuery; split-at-every-byte intake

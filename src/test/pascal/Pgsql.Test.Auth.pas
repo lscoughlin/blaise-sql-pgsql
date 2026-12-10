@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G3 SCRAM-SHA-256 tests (Pgsql.Auth).
+{ PostgreSQL wire driver — SCRAM-SHA-256 authentication tests.
 
   RFC 7677 section 3 transcript vectors (independent oracle: the published
   standard, cross-checked against an independent Python implementation);

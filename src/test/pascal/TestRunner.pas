@@ -1,31 +1,16 @@
-{ Test runner for blaise-sql-pgsql (card G0 scaffold).
-  Each card owns its test unit and registers it via initialization;
-  the runner pulls every suite in through uses. Per-card anchors:
+{ Test runner for blaise-sql-pgsql.
 
-  G0  Pgsql.Test.G0        scaffold: frames over one-byte reads (this card)
-  G1  Pgsql.Test.Wire      golden bytes, split reads, -1 semantics
-  G2  Pgsql.Test.Transport TLS/handshake, deadlines, cleanup
-  G3  Pgsql.Test.Auth      SCRAM vectors, policy failures
-  G4  Pgsql.Test.Placeholders (Haiku)
-  G5  Pgsql.Test.CodecsScalar (Haiku)
-  G6  Pgsql.Test.CodecsRich
-  U1  Pgsql.Test.CodecsArrays  binary ArrayType codec
-  U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
-  G7  Pgsql.Test.Startup   live + scripted transcripts
-  G8  Pgsql.Test.Extended  prepare/bind/execute pump
-  G9  Pgsql.Test.Session   cursor/result lifetime over live PG
-  Z1  Pgsql.Test.Basic     first live consumer: Sql.Client + pool
-  G10 Pgsql.Test.Transactions
-  G11 Pgsql.Test.Cancel
-  G12 Pgsql.Test.Copy
-  U1  Pgsql.Test.CodecsArrays  binary array codec incl. PG18 goldens
-  U2  Pgsql.Test.BatchShape    INSERT/UPDATE/DELETE shape recognition
-  U3/U4/U6 Pgsql.Test.BatchWrite  UNNEST INSERT/UPDATE/DELETE rewrites
-  U5  Pgsql.Test.BatchExecute  batch Execute orchestration + tx wiring
-  Z2  Pgsql.Test.Z2  transactions/concurrency/fault-injection facade
-  Z3  Pgsql.Test.Z3  named set recovering after a batched entry fails
+  Every included test unit self-registers during initialization, and
+  this runner executes all registered suites with the text runner.
 
-  Add the unit name to uses as its card lands; suites self-register. }
+  Included suites cover protocol framing and incremental reads, TCP/TLS
+  transport, SCRAM authentication, startup transcripts, placeholder
+  translation, scalar/rich/array codecs, extended-query execution,
+  physical sessions and cursors, transaction control, cancellation,
+  COPY FROM STDIN, UNNEST batch recognition and execution, public
+  transactions and concurrency, configuration and driver-neutral
+  initialization, and live PostgreSQL behavior when the live-test
+  environment variables enable it. }
 
 program TestRunner;
 

@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G7 startup/connection tests
+{ PostgreSQL wire driver — startup and connection tests.
   (Pgsql.Startup, Pgsql.Connection).
 
   Golden transcripts for normal startup, a server error, asynchronous

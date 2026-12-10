@@ -1,5 +1,4 @@
-{ PostgreSQL wire driver — UNNEST batch UPDATE (card U4:
-  Pgsql.Batch.Update).
+{ PostgreSQL wire driver — UNNEST batch UPDATE.
 
   Renders one UPDATE..FROM unnest for N validated snapshots, joining
   each target only once:
@@ -25,7 +24,9 @@
   assembled array carries chunkStart + (ord - 1). Nullable assignments
   are supported (only the key must be non-null); nullable or unproved
   keys, collation-sensitive equivalence and unsupported key shapes
-  decline before any wire submission. }
+  decline before any wire submission. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Update;
 

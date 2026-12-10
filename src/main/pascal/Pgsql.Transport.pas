@@ -1,7 +1,7 @@
 { PostgreSQL wire driver — TCP transport with caller-owned deadlines and
-  TLS-negotiation policy (card G2: Pgsql.Transport).
+  TLS-negotiation policy.
 
-  Owns plaintext I/O on top of the frozen G0 contract
+  Owns plaintext I/O on top of the protocol transport contract
   (Pgsql.Proto.Transport: IPgsqlTransport/IPgsqlClock/deadline helpers)
   using the Blaise fiber-native TCP provider (Net.Tcp):
 
@@ -21,15 +21,17 @@
     wraps the SAME connected socket — never a second connection.
 
   Blocking backend calls fit the bounded fiber executor by construction:
-  Net.Tcp parks the calling fiber (never the worker), so another fiber
-  makes progress during a stalled socket read; the G2 tests prove it on a
-  loopback pair. Timed cancellation is two halves: Close-from-another-
-  fiber shuts the socket down (the peer observes EOF) and releases the
-  fd with fail-fast afterwards, while a fiber parked in a NoDeadline
-  read is released by its owner via the runtime's FiberCancel (observed
-  as EFiberCancelled) or bounded up front by a deadline. Closing the fd
-  alone does not wake a parked reader — the reactor drops the closed fd
-  without an event — so the owner must cancel or bound every stall. }
+  Net.Tcp parks the calling fiber (never the worker), so another fiber makes
+  progress during a stalled socket read; the transport tests prove it on a
+  loopback pair. Timed cancellation is two halves: Close-from-another- fiber
+  shuts the socket down (the peer observes EOF) and releases the fd with
+  fail-fast afterwards, while a fiber parked in a NoDeadline read is released
+  by its owner via the runtime's FiberCancel (observed as EFiberCancelled) or
+  bounded up front by a deadline. Closing the fd alone does not wake a parked
+  reader — the reactor drops the closed fd without an event — so the owner must
+  cancel or bound every stall.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Transport;
 

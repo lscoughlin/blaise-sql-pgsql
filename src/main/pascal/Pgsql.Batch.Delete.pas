@@ -1,8 +1,8 @@
-{ PostgreSQL wire driver — UNNEST batch DELETE (card U6:
-  Pgsql.Batch.Delete).
+{ PostgreSQL wire driver — UNNEST batch DELETE.
 
-  Reuses the shared Keys validator (U4) for the metadata-backed unique
-  key and whole-batch duplicate checks. Renders one DELETE..USING
+  Reuses the shared Keys validator (batch-key validation) for the
+  metadata-backed unique key and whole-batch duplicate checks.
+  Renders one DELETE..USING
   unnest for N validated snapshots:
 
     DELETE FROM orders AS t
@@ -19,7 +19,9 @@
   dropped to make a shape eligible). Per-entry results follow the
   UPDATE rule: zero-init, then local slot (ord - 1) set to one; the
   Execute orchestrator assembles chunkStart + (ord - 1) by appending
-  chunks in order. }
+  chunks in order. 
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Batch.Delete;
 

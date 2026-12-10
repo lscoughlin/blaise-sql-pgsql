@@ -1,16 +1,17 @@
-{ PostgreSQL wire driver — OID-dispatched binary scalar codecs (card G5:
-  Pgsql.Codecs.Scalar).
+{ PostgreSQL wire driver — OID-dispatched binary scalar codecs.
 
   Binary encode/decode for Boolean, int2/int4/int8, float4/float8, UTF-8
   text/varchar, bytea and UUID, dispatched by type OID. UInt64 values beyond
-  int8 map to the exact-numeric path (G6) or raise an explicit range error —
-  never a silent wrap. Unknown OID/format pairs are preserved as bounded raw
-  payloads with unsupported-conversion behavior. Bytea and UTF-8 text travel
-  as length-known snapshots: large values stream through the G1 incremental
-  field primitives (TPgsqlChunkedField / TPgsqlReader) and land in bounded
-  payload storage. Bind counts, format codes and decoded lengths must agree
-  (PgsqlCheckBindAgreement). Every decoder raises EPgsqlCodecError on
-  truncation or impossible lengths — never a partial value. }
+  int8 map to the exact-numeric path (rich codec) or raise an explicit range
+  error — never a silent wrap. Unknown OID/format pairs are preserved as
+  bounded raw payloads with unsupported-conversion behavior. Bytea and UTF-8
+  text travel as length-known snapshots: large values stream through the
+  protocol incremental field primitives (TPgsqlChunkedField / TPgsqlReader) and
+  land in bounded payload storage. Bind counts, format codes and decoded
+  lengths must agree (PgsqlCheckBindAgreement). Every decoder raises
+  EPgsqlCodecError on truncation or impossible lengths — never a partial value.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Codecs.Scalar;
 

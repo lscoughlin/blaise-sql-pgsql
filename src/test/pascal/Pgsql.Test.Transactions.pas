@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — G10 transaction-control tests
+{ PostgreSQL wire driver — transaction-control tests.
   (Pgsql.Transactions).
 
   Scripted-transcript coverage (no live server): BEGIN option forms and

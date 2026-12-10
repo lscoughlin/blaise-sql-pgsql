@@ -1,18 +1,18 @@
-{ PostgreSQL wire driver — Z3 final acceptance (public-facade integration).
+{ PostgreSQL wire driver — public named-command-set recovery tests.
 
-  Live lane (BLAISE_PGSQL_LIVE=1, same variables as the G7/G9 live
-  tests): the Z3 headline through the public facade — a multi-statement
-  NAMED command set (C1/C2) whose batched entry fails, recovering at its
-  named savepoint while the caller transaction stays usable and commits.
+  Live lane (BLAISE_PGSQL_LIVE=1, same live-test environment variables): the
+  headline scenario through the public facade — a multi-statement named command
+  set whose batched entry fails, recovering at its named savepoint while the
+  caller transaction stays usable and commits.
 
-  TestLiveNamedSetBatchDeleteFailureRecovers seeds 520 parents plus one
-  child (the foreign-key failure lands in the second 512-entry chunk,
-  mirroring the U5 named-set proof). The caller writes A, creates the
-  named set, writes D, then the set runs an ordinary INSERT (B) followed
-  by the batch DELETE. The set raises the FK violation once, reports a
-  caller-owned outcome, and leaves the caller active; C commits with A.
-  A and C survive while D and B disappear, the parents are intact and
-  exactly one binary-array Execute ran per chunk before the failure.
+  TestLiveNamedSetBatchDeleteFailureRecovers seeds 520 parents plus one child
+  (the foreign-key failure lands in the second 512-entry chunk, mirroring the
+  batch-execution named-set proof). The caller writes A, creates the named set,
+  writes D, then the set runs an ordinary INSERT (B) followed by the batch
+  DELETE. The set raises the FK violation once, reports a caller-owned outcome,
+  and leaves the caller active; C commits with A. A and C survive while D and B
+  disappear, the parents are intact and exactly one binary-array Execute ran
+  per chunk before the failure.
 
   TestLiveNamedSetBatchInsertConflictRecovers is the single-chunk
   counterpart on the INSERT rewrite: the batch carries one entry that

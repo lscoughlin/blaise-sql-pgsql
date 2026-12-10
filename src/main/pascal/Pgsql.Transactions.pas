@@ -1,15 +1,15 @@
-{ PostgreSQL wire driver — transaction control (card G10:
-  Pgsql.Transactions).
+{ PostgreSQL wire driver — transaction control.
 
   Owns the transaction-control vocabulary and its execution over an
-  already-authenticated physical session (G7 owns the socket; G8 owns the
-  extended-query pump; G9 owns the live session object):
+  already-authenticated physical session (startup and connection owns the
+  socket; extended-query owns the extended-query pump; session owns the live
+  session object):
 
   - Vocabulary: BEGIN with mapped isolation/read-only/deferrable options,
     COMMIT, ROLLBACK, SAVEPOINT / ROLLBACK TO SAVEPOINT / RELEASE SAVEPOINT
     with lossless quoted names, and the out-of-transaction session reset.
   - Eligibility: every caller-issued command set passes PgsqlCheckUserSql
-    first — G4 classification rejects caller transaction and savepoint
+    first — The placeholder classifier rejects caller transaction and savepoint
     control on every SQL path before submission (including the PostgreSQL
     aliases END and ABORT), multiple commands are rejected, and forms
     whose transaction boundary for the requested writes cannot be
@@ -26,13 +26,13 @@
     is unknown (never reported committed). PgsqlCommitVerdictForError
     maps a caught exception to exactly that distinction.
   - Tracking: TPgsqlTxTracker mirrors the session I/T/E state and the
-    active savepoint stack so the coordinator can serialize the small
+    active savepoint stack so the test suite can serialize the small
     session integration deterministically.
 
   Admitted forms: single non-transaction-control statements (the gate
   allows SET, LISTEN and ordinary DML/SELECT through to the control
-  pump, but any row-bearing reply fails — the G9 session owns general
-  queries). Rejected: transaction/savepoint control in any spelling,
+  pump, but any row-bearing reply fails — Pgsql.Session owns general queries).
+  Rejected: transaction/savepoint control in any spelling,
   multi-command strings, empty or comment-only input.
 
   Sequence gaps: nextval/identity sequences advance outside the database
@@ -43,10 +43,12 @@
   DISCARD ALL, dblink-style side channels) are not undone by rollback;
   tests must not depend on them.
 
-  The prepare-cache generation (G8) belongs to the session reset: after
-  PgsqlResetSession the caller must also Reset its TPgsqlPrepareCache —
-  DISCARD ALL deallocates every server-side plan, so cached statement
-  names are stale. }
+  The prepare-cache generation (extended-query) belongs to the session reset:
+  after PgsqlResetSession the caller must also Reset its TPgsqlPrepareCache —
+  DISCARD ALL deallocates every server-side plan, so cached statement names are
+  stale.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Transactions;
 

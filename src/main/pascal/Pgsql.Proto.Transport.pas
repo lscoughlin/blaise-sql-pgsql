@@ -1,8 +1,10 @@
-{ PostgreSQL wire driver — duplex transport port (card G0 scaffold).
-  Card G2 (Pgsql.Transport) owns plaintext/TLS negotiation, DNS/connect
-  deadlines and timed cancellation on top of this contract. This unit freezes
-  the caller-aware exact-read/exact-write shape, the monotonic-clock deadline
-  model and the scripted test double contract G2 must satisfy. }
+{  PostgreSQL wire driver — duplex transport port. Pgsql.Transport implements
+  plaintext/TLS negotiation, DNS/connect deadlines and timed cancellation on
+  top of this contract. This unit freezes the caller-aware
+  exact-read/exact-write shape, the monotonic-clock deadline model and the
+  scripted test-double contract the transport implementation satisfies.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.Transport;
 

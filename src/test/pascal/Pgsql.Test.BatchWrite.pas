@@ -1,4 +1,4 @@
-{ PostgreSQL wire driver — U3/U4/U6 batch rewrite tests
+{ PostgreSQL wire driver — UNNEST batch-rewrite tests.
   (Pgsql.Test.BatchWrite).
 
   Pure coverage (no session): INSERT/UPDATE/DELETE plan goldens pinned
@@ -8,7 +8,7 @@
   asserts one Parse+Bind per chunk with one binary array per target
   column (frontend frame walk: Parse SQL, param OIDs, format code 1,
   array payloads decoded) plus the [1,0,1] ordinal mapping. Live
-  coverage (BLAISE_PGSQL_LIVE=1, same variables as the G9 suite) runs
+  coverage (BLAISE_PGSQL_LIVE=1, same variables as the session suite) runs
   the public core path (SqlConnect/PrepareBatch/Bind/AddBatch/Exec)
   for all three shapes, the ordered scalar fallbacks, and per-key
   prepared Exec. }

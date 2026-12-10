@@ -1,10 +1,10 @@
-{ PostgreSQL wire driver — G4 placeholder tests.
+{ PostgreSQL wire driver — placeholder-translation tests.
   Golden coverage for Pgsql.Placeholders: repeated names, casts, nested
   comments, dollar strings, quoted identifiers, escaped literals, differing
   standard_conforming_strings, missing/extra/mixed markers, all three
   patterns (incl. immediately before a cast), the $1/$2/$1 repeated-name
   shape, operator preservation, warm-cache isolation, the transaction-control
-  classifier and token spans for U2/U3. }
+  classifier and token spans for batch-shape and rewrite analysis. }
 
 unit Pgsql.Test.Placeholders;
 

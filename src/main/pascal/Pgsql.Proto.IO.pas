@@ -1,7 +1,9 @@
-{ PostgreSQL wire driver — byte reader/writer (card G0 scaffold).
-  Card G1 (Pgsql.Wire) owns typed frame goldens and incremental field
-  streaming; this unit freezes the underlying big-endian primitives and the
-  incremental-feed reader every later card builds on. }
+{  PostgreSQL wire driver — byte reader/writer. Pgsql.Proto.Wire builds typed
+  frames and incremental field streaming; this unit freezes the underlying
+  big-endian primitives and the incremental-feed reader every later
+  implementation area builds on.
+
+  Design context: docs/design.adoc in this repository. }
 
 unit Pgsql.Proto.IO;
 

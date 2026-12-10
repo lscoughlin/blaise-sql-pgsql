@@ -1,11 +1,11 @@
-{ PostgreSQL wire driver — G0 scaffold tests.
-  Executable acceptance for card G0: build an executable using protocol units
-  alone (this runner links no Sql.* core unit) and replay one hand-checked
-  backend frame sequence over one-byte reads.
-
-  Per-card suite anchors: later cards add their own test unit to the runner
-  uses clause (G1 wire goldens, G2 transport, G3 SCRAM vectors, G5/G6
-  codecs, G7 startup transcripts, G8 extended flow). }
+{
+  PostgreSQL wire driver — protocol-foundation tests.
+  
+    These tests build an executable using only the protocol units (no
+    Sql.* core unit) and replay a hand-checked backend frame sequence over
+    one-byte reads. The other suites in the runner cover protocol frames,
+    TCP/TLS transport, SCRAM authentication, scalar/rich/array codecs,
+    startup transcripts and extended-query execution. }
 
 unit Pgsql.Test.G0;
 
