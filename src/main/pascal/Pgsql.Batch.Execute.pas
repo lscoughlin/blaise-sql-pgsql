@@ -110,7 +110,7 @@ function PgsqlExecBatch(ASession: TPgsqlSession;
   AShapes: TPgsqlShapeCache;
   const AEntries: array of TSqlBoundCommand;
   const APolicy: TPgsqlBatchPolicy; ADeadlineMs: Int64;
-  out AResults: TSqlCommandResults;
+  out AResults: TSqlCommandResultArray;
   out AOutcome: TPgsqlBatchOutcome): Boolean;
 
 implementation
@@ -311,14 +311,15 @@ begin
   end;
 end;
 
-procedure AppendResults(ADst, ASrc: TSqlCommandResults);
+procedure AppendResults(var ADst: TSqlCommandResultArray;
+  const ASrc: TSqlCommandResultArray);
 var
   I: Int;
 begin
   I := 0;
-  while I < ASrc.Count do
+  while I < Length(ASrc) do
   begin
-    ADst.Add(ASrc[I]);
+    SqlAppendCommandResult(ADst, ASrc[I]);
     I := I + 1;
   end;
 end;
@@ -327,7 +328,7 @@ function PgsqlExecBatch(ASession: TPgsqlSession;
   AShapes: TPgsqlShapeCache;
   const AEntries: array of TSqlBoundCommand;
   const APolicy: TPgsqlBatchPolicy; ADeadlineMs: Int64;
-  out AResults: TSqlCommandResults;
+  out AResults: TSqlCommandResultArray;
   out AOutcome: TPgsqlBatchOutcome): Boolean;
 var
   Shape: TPgsqlBatchShape;
@@ -340,7 +341,7 @@ var
   UpdPlan: TPgsqlUpdatePlan;
   DelPlan: TPgsqlDeletePlan;
   Slice: TSqlBoundCommandArray;
-  ChunkRes: TSqlCommandResults;
+  ChunkRes: TSqlCommandResultArray;
   KeyValues: TPgsqlBatchValueList;
   KeyBytes: TStringArray;
   KeyDecline: string;
@@ -433,7 +434,7 @@ begin
   end;
   Gen := ASession.Generation();
   FirstDecline := '';
-  AResults := TSqlCommandResults.Create();
+  SetLength(AResults, 0);
   try
     ChunkStart := 0;
     while ChunkStart < N do
@@ -550,14 +551,13 @@ begin
           raise ExecFail(
             'PostgreSQL batch chunk returned no results for ' +
             IntToStr(ChunkLen) + ' entries');
-        if ChunkRes.Count <> ChunkLen then
+        if Length(ChunkRes) <> ChunkLen then
           raise ExecFail(
             'PostgreSQL batch chunk returned ' +
-            IntToStr(ChunkRes.Count) + ' results for ' +
+            IntToStr(Length(ChunkRes)) + ' results for ' +
             IntToStr(ChunkLen) + ' entries');
         AppendResults(AResults, ChunkRes);
       finally
-        ChunkRes.Free();
       end;
       AOutcome.Chunks := AOutcome.Chunks + 1;
       ChunkStart := ChunkStart + ChunkLen;
@@ -567,7 +567,6 @@ begin
       { Nothing batch-shaped was sent: hand the empty accumulator back
         and let the caller run the scalar fallback. }
       AOutcome.Decline := FirstDecline;
-      AResults.Free();
       AResults := nil;
       Result := False;
       Exit;
@@ -575,7 +574,6 @@ begin
   except
     on Ex: Exception do
     begin
-      AResults.Free();
       AResults := nil;
       raise;
     end;

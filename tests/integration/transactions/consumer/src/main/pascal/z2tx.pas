@@ -161,7 +161,7 @@ var
   Tx: TSqlTransaction;
   Stmt: TSqlStatement;
   Cmds: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   Outcome: string;
 begin
   Tx := DB.BeginTransaction(SqlDefaultTxOptions(), SqlNoDeadline());
@@ -174,7 +174,6 @@ begin
     try
       Cmds.Add(Stmt);
       Res := Cmds.Exec();
-      Res.Free();
       if Cmds.Outcome = scoCallerOwned then
         Outcome := 'scoCallerOwned'
       else
@@ -200,7 +199,7 @@ var
   Tx: TSqlTransaction;
   StmtB: TSqlStatement;
   Cmds: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   Raised: Boolean;
   Ids: string;
 begin
@@ -219,7 +218,6 @@ begin
       Raised := False;
       try
         Res := Cmds.Exec();
-        Res.Free();
       except
         on E: Exception do
           Raised := True;

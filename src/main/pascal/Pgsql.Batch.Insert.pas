@@ -66,7 +66,7 @@ function PgsqlPlanBatchInsert(const AShape: TPgsqlBatchShape;
   mismatch, unmapped key); never falls back or replays. }
 function PgsqlRunBatchInsert(ASession: TPgsqlSession;
   const APlan: TPgsqlInsertPlan; ACount: Int;
-  ADeadlineMs: Int64): TSqlCommandResults;
+  ADeadlineMs: Int64): TSqlCommandResultArray;
 
 implementation
 
@@ -379,7 +379,7 @@ end;
 
 function PgsqlRunBatchInsert(ASession: TPgsqlSession;
   const APlan: TPgsqlInsertPlan; ACount: Int;
-  ADeadlineMs: Int64): TSqlCommandResults;
+  ADeadlineMs: Int64): TSqlCommandResultArray;
 var
   Oids: array of Int;
   Pars: array of TPgsqlExtendedParam;
@@ -389,7 +389,7 @@ var
   R: TSqlCommandResult;
   KB: string;
 begin
-  Result := TSqlCommandResults.Create();
+  SetLength(Result, 0);
   SetLength(Oids, Length(APlan.Binds));
   SetLength(Pars, Length(APlan.Binds));
   I := 0;
@@ -407,7 +407,7 @@ begin
     begin
       R.HasRowsAffected := True;
       R.RowsAffected := 0;
-      Result.Add(R);
+      SqlAppendCommandResult(Result, R);
       I := I + 1;
     end;
     if APlan.HasReturning then
@@ -436,7 +436,7 @@ begin
             'PostgreSQL batch INSERT returned an unmapped key');
         R.HasRowsAffected := True;
         R.RowsAffected := 1;
-        Result.Items[Slot] := R;
+        Result[Slot] := R;
         Got := Got + 1;
       end;
       if Got <> ACount then
@@ -459,7 +459,6 @@ begin
   except
     on E: Exception do
     begin
-      Result.Free();
       raise;
     end;
   end;

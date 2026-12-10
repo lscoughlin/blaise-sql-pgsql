@@ -89,7 +89,7 @@ end;
 procedure InsertBench(DB: TSqlConnection);
 var
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   R: TSqlCommandResult;
   Params: TSqlParamArray;
   Clock: TPgsqlSystemClock;
@@ -121,10 +121,9 @@ begin
       Res := B.Exec();
       BatchMs := Clock.NowMs() - T0;
       try
-        if Res.Count <> 600 then
+        if Length(Res) <> 600 then
           Fail('batch count');
       finally
-        Res.Free();
       end;
     finally
       B.Free();

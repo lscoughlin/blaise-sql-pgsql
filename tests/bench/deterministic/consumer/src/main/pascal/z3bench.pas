@@ -110,7 +110,7 @@ procedure BatchPhase(DB: TSqlConnection; Clock: TPgsqlSystemClock;
   out ABatchMs: Int64);
 var
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   T0, T1: Int64;
   I: Int;
   CountS, SumS: string;
@@ -134,11 +134,10 @@ begin
     ABatchMs := T1 - T0;
     try
       WriteLn('Z3 bench batch exec_calls=1 batch results=' +
-        IntToStr(Res.Count));
-      if Res.Count <> CEntries then
+        IntToStr(Length(Res)));
+      if Length(Res) <> CEntries then
         Fail('batch result count');
     finally
-      Res.Free();
     end;
   finally
     B.Free();

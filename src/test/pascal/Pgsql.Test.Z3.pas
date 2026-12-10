@@ -205,7 +205,7 @@ var
   StmtB: TSqlStatement;
   Batch: TBatchStatement;
   CS: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   I: Int;
   Raised: Boolean;
   State: string;
@@ -236,7 +236,6 @@ begin
           I := I + 1;
         end;
         Res := Batch.Exec();
-        Res.Free();
       finally
         Batch.Free();
       end;
@@ -284,7 +283,6 @@ begin
           State := '';
           try
             Res := CS.Exec();
-            Res.Free();
           except
             on E: ESqlError do
             begin
@@ -331,7 +329,7 @@ var
   StmtB: TSqlStatement;
   Batch: TBatchStatement;
   CS: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   Raised: Boolean;
   State: string;
 begin
@@ -383,7 +381,6 @@ begin
           State := '';
           try
             Res := CS.Exec();
-            Res.Free();
           except
             on E: ESqlError do
             begin

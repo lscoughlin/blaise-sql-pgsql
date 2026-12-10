@@ -62,7 +62,7 @@ function PgsqlPlanBatchDelete(const AShape: TPgsqlBatchShape;
   order. Raises on post-send failure; never falls back or replays. }
 function PgsqlRunBatchDelete(ASession: TPgsqlSession;
   const APlan: TPgsqlDeletePlan; ACount: Int;
-  ADeadlineMs: Int64): TSqlCommandResults;
+  ADeadlineMs: Int64): TSqlCommandResultArray;
 
 implementation
 
@@ -200,7 +200,7 @@ end;
 
 function PgsqlRunBatchDelete(ASession: TPgsqlSession;
   const APlan: TPgsqlDeletePlan; ACount: Int;
-  ADeadlineMs: Int64): TSqlCommandResults;
+  ADeadlineMs: Int64): TSqlCommandResultArray;
 var
   Oids: array of Int;
   Pars: array of TPgsqlExtendedParam;
@@ -210,7 +210,7 @@ var
   R: TSqlCommandResult;
   Ord: Int64;
 begin
-  Result := TSqlCommandResults.Create();
+  SetLength(Result, 0);
   SetLength(Oids, Length(APlan.Binds));
   SetLength(Pars, Length(APlan.Binds));
   I := 0;
@@ -228,7 +228,7 @@ begin
     begin
       R.HasRowsAffected := True;
       R.RowsAffected := 0;
-      Result.Add(R);
+      SqlAppendCommandResult(Result, R);
       I := I + 1;
     end;
     while Cur.Fetch() do
@@ -246,13 +246,12 @@ begin
       Idx := Ord - 1;
       R.HasRowsAffected := True;
       R.RowsAffected := 1;
-      Result.Items[Idx] := R;
+      Result[Idx] := R;
     end;
     Cur.Finish();
   except
     on E: Exception do
     begin
-      Result.Free();
       raise;
     end;
   end;

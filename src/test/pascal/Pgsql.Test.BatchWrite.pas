@@ -1064,7 +1064,7 @@ var
   Clock: TFakeClock;
   DS: TPgsqlDriverSession;
   Entries: TSqlBoundCommandArray;
-  Results: TSqlCommandResults;
+  Results: TSqlCommandResultArray;
   Used: Boolean;
   Q: string;
   Tags: string;
@@ -1099,13 +1099,12 @@ begin
     Used := DS.TryExecBatch(Entries, SqlNoDeadline(), Results);
     AssertEquals('driver takes batch', True, Used);
     try
-      AssertEquals('three results', 3, Results.Count);
+      AssertEquals('three results', 3, Length(Results));
       AssertEquals('row 0', True, Results[0].HasRowsAffected);
       AssertEquals('row 0 = 1', Int64(1), Results[0].RowsAffected);
       AssertEquals('row 1 = 1', Int64(1), Results[1].RowsAffected);
       AssertEquals('row 2 = 1', Int64(1), Results[2].RowsAffected);
     finally
-      Results.Free();
     end;
     AssertEquals('tags', True, QTags(T.Outbox, Tags));
     AssertEquals('frames', 'PDBDESPDBDES', Tags);
@@ -1149,7 +1148,7 @@ var
   Clock: TFakeClock;
   DS: TPgsqlDriverSession;
   Entries: TSqlBoundCommandArray;
-  Results: TSqlCommandResults;
+  Results: TSqlCommandResultArray;
   Used: Boolean;
   Q: string;
   Tags: string;
@@ -1187,12 +1186,11 @@ begin
     Used := DS.TryExecBatch(Entries, SqlNoDeadline(), Results);
     AssertEquals('driver takes batch', True, Used);
     try
-      AssertEquals('three results', 3, Results.Count);
+      AssertEquals('three results', 3, Length(Results));
       AssertEquals('matched', Int64(1), Results[0].RowsAffected);
       AssertEquals('missing', Int64(0), Results[1].RowsAffected);
       AssertEquals('matched', Int64(1), Results[2].RowsAffected);
     finally
-      Results.Free();
     end;
     AssertEquals('tags', True, QTags(T.Outbox, Tags));
     AssertEquals('frames', 'PDBDESPDBDES', Tags);
@@ -1218,7 +1216,7 @@ var
   Clock: TFakeClock;
   DS: TPgsqlDriverSession;
   Entries: TSqlBoundCommandArray;
-  Results: TSqlCommandResults;
+  Results: TSqlCommandResultArray;
   Used: Boolean;
   Q: string;
   Tags: string;
@@ -1250,12 +1248,11 @@ begin
     Used := DS.TryExecBatch(Entries, SqlNoDeadline(), Results);
     AssertEquals('driver takes batch', True, Used);
     try
-      AssertEquals('three results', 3, Results.Count);
+      AssertEquals('three results', 3, Length(Results));
       AssertEquals('deleted', Int64(1), Results[0].RowsAffected);
       AssertEquals('deleted', Int64(1), Results[1].RowsAffected);
       AssertEquals('absent', Int64(0), Results[2].RowsAffected);
     finally
-      Results.Free();
     end;
     AssertEquals('tags', True, QTags(T.Outbox, Tags));
     AssertEquals('frames', 'PDBDESPDBDES', Tags);
@@ -1446,7 +1443,7 @@ var
   C: TPgsqlDriverConnector;
   Conn: TSqlConnection;
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
 begin
   if not QLiveEnabled() then
   begin
@@ -1476,12 +1473,11 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('three results', 3, Res.Count);
+          AssertEquals('three results', 3, Length(Res));
           AssertEquals('r0', Int64(1), Res[0].RowsAffected);
           AssertEquals('r1', Int64(1), Res[1].RowsAffected);
           AssertEquals('r2', Int64(1), Res[2].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1504,7 +1500,7 @@ var
   C: TPgsqlDriverConnector;
   Conn: TSqlConnection;
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
 begin
   if not QLiveEnabled() then
   begin
@@ -1530,7 +1526,6 @@ begin
         B.Bind('total', SqlDecimal(DecFromStr('3')));
         B.AddBatch();
         Res := B.Exec();
-        Res.Free();
       finally
         B.Free();
       end;
@@ -1549,13 +1544,12 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('three results', 3, Res.Count);
+          AssertEquals('three results', 3, Length(Res));
           AssertEquals('matched', Int64(1), Res[0].RowsAffected);
           AssertEquals('missing', Int64(0), Res[1].RowsAffected);
           AssertEquals('matched null', Int64(1),
             Res[2].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1577,7 +1571,7 @@ var
   C: TPgsqlDriverConnector;
   Conn: TSqlConnection;
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
 begin
   { Duplicate keys across the batch decline the rewrite; the ordered
     scalar fallback runs in order and preserves the later value. }
@@ -1599,7 +1593,6 @@ begin
         B.Bind('total', SqlDecimal(DecFromStr('1')));
         B.AddBatch();
         Res := B.Exec();
-        Res.Free();
       finally
         B.Free();
       end;
@@ -1615,11 +1608,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('two results', 2, Res.Count);
+          AssertEquals('two results', 2, Length(Res));
           AssertEquals('first', Int64(1), Res[0].RowsAffected);
           AssertEquals('second', Int64(1), Res[1].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1638,7 +1630,7 @@ var
   C: TPgsqlDriverConnector;
   Conn: TSqlConnection;
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
 begin
   if not QLiveEnabled() then
   begin
@@ -1664,7 +1656,6 @@ begin
         B.Bind('total', SqlDecimal(DecFromStr('3')));
         B.AddBatch();
         Res := B.Exec();
-        Res.Free();
       finally
         B.Free();
       end;
@@ -1679,12 +1670,11 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('three results', 3, Res.Count);
+          AssertEquals('three results', 3, Length(Res));
           AssertEquals('deleted', Int64(1), Res[0].RowsAffected);
           AssertEquals('deleted', Int64(1), Res[1].RowsAffected);
           AssertEquals('absent', Int64(0), Res[2].RowsAffected);
         finally
-          Res.Free();
         end;
         B.Bind('id', Int64(997));
         B.AddBatch();
@@ -1692,11 +1682,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('two results', 2, Res.Count);
+          AssertEquals('two results', 2, Length(Res));
           AssertEquals('absent', Int64(0), Res[0].RowsAffected);
           AssertEquals('absent', Int64(0), Res[1].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1718,7 +1707,7 @@ var
   Conn: TSqlConnection;
   B: TBatchStatement;
   St: TSqlStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   R: TSqlCommandResult;
 begin
   { Tenant predicates, NULL keys and per-key prepared Exec all run the
@@ -1750,7 +1739,6 @@ begin
         B.Bind('note', SqlNull(skText));
         B.AddBatch();
         Res := B.Exec();
-        Res.Free();
       finally
         B.Free();
       end;
@@ -1763,11 +1751,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('one result', 1, Res.Count);
+          AssertEquals('one result', 1, Length(Res));
           AssertEquals('tenant delete', Int64(1),
             Res[0].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1780,11 +1767,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('one result', 1, Res.Count);
+          AssertEquals('one result', 1, Length(Res));
           AssertEquals('null matches nothing', Int64(0),
             Res[0].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1817,7 +1803,7 @@ var
   C: TPgsqlDriverConnector;
   Conn: TSqlConnection;
   B: TBatchStatement;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   U1, U2, UAbsent: TUuid;
   RS: TSqlRowSet;
   E: TSqlRowEnumerator;
@@ -1852,11 +1838,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('two inserts', 2, Res.Count);
+          AssertEquals('two inserts', 2, Length(Res));
           AssertEquals('ins 0', Int64(1), Res[0].RowsAffected);
           AssertEquals('ins 1', Int64(1), Res[1].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();
@@ -1870,11 +1855,10 @@ begin
         B.AddBatch();
         Res := B.Exec();
         try
-          AssertEquals('two results', 2, Res.Count);
+          AssertEquals('two results', 2, Length(Res));
           AssertEquals('deleted', Int64(1), Res[0].RowsAffected);
           AssertEquals('absent', Int64(0), Res[1].RowsAffected);
         finally
-          Res.Free();
         end;
       finally
         B.Free();

@@ -221,7 +221,7 @@ var
   StmtB: TSqlStatement;
   Batch, Seed: TBatchStatement;
   CS: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   I: Int;
   Raised: Boolean;
   State, Outcome, Active, Ids: string;
@@ -240,7 +240,6 @@ begin
       I := I + 1;
     end;
     Res := Seed.Exec();
-    Res.Free();
   finally
     Seed.Free();
   end;
@@ -281,7 +280,6 @@ begin
       State := '';
       try
         Res := CS.Exec();
-        Res.Free();
       except
         on E: ESqlError do
         begin

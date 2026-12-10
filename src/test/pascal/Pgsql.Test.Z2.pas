@@ -715,7 +715,7 @@ var
   Tx: TSqlTransaction;
   Stmt: TSqlStatement;
   Cmds: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
 begin
   if not NeedLive() then
     Exit;
@@ -759,7 +759,6 @@ begin
         try
           Cmds.Add(Stmt);
           Res := Cmds.Exec();
-          Res.Free();
           AssertEquals('joined outcome', True,
             Cmds.Outcome = scoCallerOwned);
         finally
@@ -789,7 +788,7 @@ var
   Tx: TSqlTransaction;
   StmtB: TSqlStatement;
   Cmds: TSqlCommandSet;
-  Res: TSqlCommandResults;
+  Res: TSqlCommandResultArray;
   Raised: Boolean;
 begin
   if not NeedLive() then
@@ -818,7 +817,6 @@ begin
           Raised := False;
           try
             Res := Cmds.Exec();
-            Res.Free();
           except
             on E: Exception do
               Raised := True;
