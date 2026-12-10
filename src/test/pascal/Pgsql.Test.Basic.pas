@@ -27,6 +27,7 @@ type
     procedure TestLiveScalarBindRead;
     procedure TestLiveNullAndEmptyBytea;
     procedure TestLiveDecimalsTemporalUuidDoc;
+    procedure TestLivePositionalUuidBindRead;
     procedure TestLivePgCatalog;
     procedure TestLiveLongStream;
     procedure TestLiveDirectOverloadProbe;
@@ -588,6 +589,63 @@ end;
 
 { The server is the oracle for the OIDs the codecs assume: every type
   the driver encodes or decodes must resolve to its fixed catalog OID. }
+
+procedure TBasicTests.TestLivePositionalUuidBindRead;
+var
+  Connector: TPgsqlDriverConnector;
+  DB: TSqlConnection;
+  Stmt: TSqlStatement;
+  Rows: TSqlRowSet;
+  Row: TSqlRow;
+  U, Back: TUuid;
+  B: Boolean;
+  Count: Int;
+begin
+  if not NeedLive() then
+    Exit;
+  Connector := LiveConnector();
+  try
+    DB := SqlConnect(Connector, SqlNoDeadline());
+    try
+      U := TUuid.Parse('123e4567-e89b-12d3-a456-426614174000');
+      Stmt := DB.Prepare(
+        'SELECT :u AS u, ' +
+        '(:u = uuid ''123e4567-e89b-12d3-a456-426614174000'') AS eq');
+      try
+        Stmt.Bind(0, U);
+        Rows := Stmt.Query(SqlNoDeadline());
+        try
+          Count := 0;
+          for Row in Rows do
+          begin
+            Count := Count + 1;
+            AssertTrue('uuid reads by ordinal', Row.ReadUuid(0, Back));
+            AssertEquals('uuid round trips by ordinal',
+              U.ToString(), Back.ToString());
+            AssertTrue('uuid reads by name', Row.ReadUuid('u', Back));
+            AssertEquals('uuid round trips by name',
+              U.ToString(), Back.ToString());
+            AssertTrue('cell uuid reads',
+              Row.GetItem(0).ReadUuid(Back));
+            AssertEquals('cell uuid kept', U.ToString(), Back.ToString());
+            AssertTrue('uuid equal reads', Row.ReadBoolean('eq', B));
+            AssertTrue('uuid kept on wire', B);
+            Row.Free();
+          end;
+          AssertEquals('one row', 1, Count);
+        finally
+          Rows.Free();
+        end;
+      finally
+        Stmt.Free();
+      end;
+    finally
+      DB.Free();
+    end;
+  finally
+    Connector.Free();
+  end;
+end;
 
 procedure TBasicTests.TestLivePgCatalog;
 var

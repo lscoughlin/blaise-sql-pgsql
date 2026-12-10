@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <name>sql-config-consumer</name>
+  <version>1.0.0</version>
+  <description>P3 clean consumer: TOML configuration via Sql.Config and the PostgreSQL pool set (PoolSet['primary_db']) through installed blaise-sql + blaise-sql-pgsql only. Prints deterministic CONFIG lines; live query only when BLAISE_PGSQL_LIVE is set.</description>
+
+  <build>
+    <mainSource>configconsumer.pas</mainSource>
+    <executableName>configconsumer</executableName>
+  </build>
+
+  <dependencies>
+    <dependency>
+      <name>blaise-sql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <name>blaise-sql-pgsql</name>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+  </dependencies>
+
+</project>

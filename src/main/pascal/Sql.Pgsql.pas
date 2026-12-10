@@ -52,7 +52,8 @@ uses
   Pgsql.Extended, Pgsql.Placeholders, Pgsql.Session, Pgsql.Startup,
   Pgsql.Transport, Pgsql.Transactions,
   Pgsql.Batch.Shape, Pgsql.Batch.Keys, Pgsql.Batch.Insert,
-  Pgsql.Batch.Update, Pgsql.Batch.Delete, Pgsql.Batch.Execute;
+  Pgsql.Batch.Update, Pgsql.Batch.Delete, Pgsql.Batch.Execute,
+  Sql.Pgsql.Config;
 
 const
   PgsqlDriverName = 'blaise-sql-pgsql';
@@ -189,11 +190,11 @@ type
     constructor Create(ASession: TPgsqlDriverSession;
       APattern: TSqlNamedVariablePattern);
     destructor Destroy; override;
-    { Only one member of the CreateCommandSet overload group can be
-      overridden from another unit, and it must be a bare `override`
-      (compiler limitation: `overload; override` matches no vtable
-      slot, bare x3 is a duplicate). The full form carries the
-      deadline. The shorter forms stay abstract until card C1. }
+    { Only the full form is overridden here (compiler limitation:
+      additional cross-unit members of an overload group match no
+      vtable slot). The shorter forms are concrete in Sql.Client
+      and delegate to this one, so every vtable slot resolves;
+      see lsc/plan/sql-fix/fixes.adoc FX3. }
     function CreateCommandSet(const ASavepointName: string;
       const AOp: TSqlOperation): TSqlCommandSet; override;
     function Prepare(const ASql: string): TSqlStatement; override;
@@ -304,7 +305,7 @@ type
       const AOp: TSqlOperation): TSqlDriverCursor; override;
     function TryExecBatch(const AEntries: array of TSqlBoundCommand;
       const AOp: TSqlOperation;
-      out AResults: TSqlCommandResults): Boolean; override;
+      out AResults: TSqlCommandResultArray): Boolean; override;
     procedure CheckTransactional(const ACmd: TSqlBoundCommand;
       const AOp: TSqlOperation); override;
     procedure BeginTx(const AOptions: TSqlTxOptions;
@@ -1489,7 +1490,7 @@ end;
 function TPgsqlDriverSession.TryExecBatch(
   const AEntries: array of TSqlBoundCommand;
   const AOp: TSqlOperation;
-  out AResults: TSqlCommandResults): Boolean;
+  out AResults: TSqlCommandResultArray): Boolean;
 var
   Deadline: Int64;
   Policy: TPgsqlBatchPolicy;

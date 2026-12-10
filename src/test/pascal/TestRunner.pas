@@ -51,7 +51,9 @@ uses
   Pgsql.Test.Cancel,
   Pgsql.Test.Copy,
   Pgsql.Test.Z2,
-  Pgsql.Test.Z3;
+  Pgsql.Test.Z3,
+  Pgsql.Test.Config,
+  Pgsql.Test.NeutralInit;
 
 begin
   Halt(RunAll());
